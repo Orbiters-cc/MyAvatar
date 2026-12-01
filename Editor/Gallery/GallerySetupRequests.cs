@@ -78,8 +78,10 @@ namespace Orbiters.MyAvatar.Editor.Gallery
 
         public (string state, string message, string version) Status(string token)
         {
+            // Unity's SessionState gives "" for a key never set, whatever default is asked: until the request has a job (its
+            // gallery lookup is under way), the token reads "" (taken for a job id, every request failed at once as "lost track").
             string id = SessionState.GetString(Pending + token, null);
-            if (id == null) return Starting.TryGetValue(token, out var task) && !task.IsCompleted ? ("running", null, null)
+            if (string.IsNullOrEmpty(id)) return Starting.TryGetValue(token, out var task) && !task.IsCompleted ? ("running", null, null)
                 : ("failed", "Unity reloaded before the item started installing: ask Orbiters - N4N0 again.", null);
             if (id.StartsWith("failed:", StringComparison.Ordinal)) return ("failed", id.Substring("failed:".Length), null);
             if (id.StartsWith(Done, StringComparison.Ordinal))
@@ -98,7 +100,7 @@ namespace Orbiters.MyAvatar.Editor.Gallery
         public void Show(string token)
         {
             string id = SessionState.GetString(Pending + token, null);
-            var job = id == null ? null : GalleryJournal.All.FirstOrDefault(j => j.id == id);
+            var job = string.IsNullOrEmpty(id) ? null : GalleryJournal.All.FirstOrDefault(j => j.id == id);
             var avatar = job != null ? GalleryInstaller.FindAvatar(job) : null;
             if (avatar == null) return;
             Selection.activeGameObject = avatar.gameObject;
