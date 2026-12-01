@@ -13,7 +13,9 @@ namespace Orbiters.MyAvatar.Editor.Gallery
     /// <summary>
     /// My Avatar's part of Orbiters - N4N0's setup requests (Toolkit's <see cref="ProjectSetupRequests"/>, contracts'
     /// Docs/project-setup.md): a gallery item installed on the avatar exactly as its Install button in the gallery does,
-    /// My Avatar added to the avatar first when it has none. The job runs in My Avatar's journal, so its questions show on
+    /// My Avatar added to the avatar first when it has none. An item the avatar carries already is updated in place, as its
+    /// Update button does (<see cref="GalleryUpdates.Start"/>: Orbiters - N4N0's Update &amp; upload), never installed twice;
+    /// already at the version asked, there is nothing to do. The job runs in My Avatar's journal, so its questions show on
     /// the avatar's My Avatar Inspector and it carries on after domain reloads; the request's token leads to the job
     /// through SessionState until the job exists.
     /// </summary>
@@ -21,6 +23,8 @@ namespace Orbiters.MyAvatar.Editor.Gallery
     internal sealed class GallerySetupRequests : ProjectSetupRequests.IGalleryItems
     {
         private const string Pending = "Orbiters.MyAvatar.SetupRequest.";
+        // A request that had nothing to do: "done:<message>|<version>".
+        private const string Done = "done:";
         private static readonly Dictionary<string, Task> Starting = new Dictionary<string, Task>();
 
         static GallerySetupRequests() => ProjectSetupRequests.Gallery = new GallerySetupRequests();
@@ -43,6 +47,23 @@ namespace Orbiters.MyAvatar.Editor.Gallery
                     throw new InvalidOperationException((asset?.name ?? "This item") + " has no version for this avatar on the gallery.");
                 if (!string.IsNullOrEmpty(version) && version != release.version)
                     throw new InvalidOperationException($"{asset.name} {version} is no longer offered; its latest is {release.version}.");
+                // On the avatar already: updated in place, or left as it is when it has that version.
+                var (installed, _) = GalleryInstaller.Installed(avatar).FirstOrDefault(i => i.receipt.assetId == assetId);
+                if (installed != null)
+                {
+                    if (installed.version == release.version)
+                    {
+                        SessionState.SetString(Pending + token, Done + asset.name + " " + release.version + "|" + release.version);
+                        return;
+                    }
+                    var update = GalleryUpdates.Start(avatar, asset, installed)
+                        ?? throw new InvalidOperationException(GalleryInstaller.Busy(avatar)
+                            ? $"{avatar.name} is busy with another installation: ask Orbiters - N4N0 again once it ends."
+                            : $"{asset.name} {release.version} could not be put in place of {installed.version} on {avatar.name}.");
+                    SessionState.SetString(Pending + token, update.id);
+                    Selection.activeGameObject = avatar.gameObject;
+                    return;
+                }
                 var variant = asset.fit.variants[0];
                 var job = GalleryInstaller.Start(avatar, asset, release, variant, variant.manifest?.defaultSetup);
                 SessionState.SetString(Pending + token, job.id);
@@ -61,6 +82,12 @@ namespace Orbiters.MyAvatar.Editor.Gallery
             if (id == null) return Starting.TryGetValue(token, out var task) && !task.IsCompleted ? ("running", null, null)
                 : ("failed", "Unity reloaded before the item started installing: ask Orbiters - N4N0 again.", null);
             if (id.StartsWith("failed:", StringComparison.Ordinal)) return ("failed", id.Substring("failed:".Length), null);
+            if (id.StartsWith(Done, StringComparison.Ordinal))
+            {
+                string said = id.Substring(Done.Length);
+                int bar = said.LastIndexOf('|');
+                return ("done", bar < 0 ? said : said.Substring(0, bar), bar < 0 ? null : said.Substring(bar + 1));
+            }
             var job = GalleryJournal.All.FirstOrDefault(j => j.id == id);
             if (job == null) return ("failed", "My Avatar lost track of the installation: ask Orbiters - N4N0 again.", null);
             if (!job.Terminal) return ("running", job.status, null);
