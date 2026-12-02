@@ -32,7 +32,9 @@ namespace Orbiters.MyAvatar.Editor
             public Func<bool> AiOn;
             public Action<bool> SetAi;
             /// <summary>Applies the images to the scope (null: the avatar); their Undo joins the tail's step when nothing came in between.</summary>
-            public Func<string[], Transform[], UndoTail, Task> ApplyTextures;
+            public Func<string[], Transform[], UndoTail, Task<TextureDrops.Result>> ApplyTextures;
+            /// <summary>Adds words to what the field says under a texture result (what an archive or package left out).</summary>
+            public Action<string> AddDetail = _ => { };
             public Action<string> Background;
             /// <summary>The Inspector's shared drop field.</summary>
             public DropZone Zone;
@@ -40,6 +42,8 @@ namespace Orbiters.MyAvatar.Editor
             public Func<bool> OwnsZone = () => true;
             /// <summary>The field shows the accessories from now on: called before any accessory progress is shown in it.</summary>
             public Action ClaimZone = () => { };
+            /// <summary>The field shows textures again: a drop that held nothing to put on, only textures, is a texture set.</summary>
+            public Action ReleaseZone = () => { };
         }
 
         private readonly MyAvatar avatar;
@@ -132,13 +136,30 @@ namespace Orbiters.MyAvatar.Editor
         // A new drop, the AI switch turned off or another account: answers still on their way are dropped.
         internal void CancelAi() { revision++; ai?.Cancel(); ai = null; host.Background(null); }
 
-        internal async Task Drop(string[] paths)
+        /// <summary>
+        /// What the drop did; null when it failed or was not started. <paramref name="record"/>: the drop's outcome, written
+        /// when the drop ends (here when it never started, or by AccessoryService, or once its textures are applied).
+        /// </summary>
+        internal async Task<List<AccessoryService.Outcome>> Drop(string[] paths, DropRecord record = null)
         {
             host.ClaimZone();
-            if (AccessoryService.Busy(avatar)) { zone.ShowDone("Still adding the previous accessory: drop again once it is on.", true); return; }
+            if (AccessoryService.Busy(avatar))
+            {
+                zone.ShowDone("Still adding the previous accessory: drop again once it is on.", true);
+                if (record != null) { record.reason = "busy"; DropLog.Write(record); }
+                return null;
+            }
             CancelAi();
             zone.ShowProgress(.02f, "Opening…");
-            await Report(async () => await FollowUp(await AccessoryService.DropAsync(avatar, paths, (value, text) => zone.ShowProgress(value, text), CancellationToken.None)));
+            List<AccessoryService.Outcome> outcomes = null;
+            await Report(async () => await FollowUp(outcomes = await AccessoryService.DropAsync(avatar, paths, (value, text) => zone.ShowProgress(value, text), CancellationToken.None, record)));
+            // Not written and no choice waiting: the drop never started (another job held the avatar).
+            if (record != null && !record.written && AccessoryService.PendingOptions(avatar, out _).Count == 0)
+            {
+                record.reason = record.reason ?? "accessory-failed";
+                DropLog.Write(record);
+            }
+            return outcomes;
         }
 
         private async Task Choose(string answer)
@@ -155,7 +176,12 @@ namespace Orbiters.MyAvatar.Editor
         {
             try { await work(); }
             catch (OperationCanceledException) { AccessoryService.Status(avatar, "Cancelled.", false, avatar.accessoryNotes); }
-            catch (Exception ex) { AccessoryService.Status(avatar, ex.Message, true, avatar.accessoryNotes); }
+            catch (Exception ex)
+            {
+                AccessoryService.Status(avatar, ex.Message, true, avatar.accessoryNotes);
+                // Sent as the exception, without its message (it may name the item).
+                MyAvatarIssueReporter.Reporter.Shown("Accessories: the work stopped with an exception.", exception: ex);
+            }
         }
 
         private async Task FollowUp(List<AccessoryService.Outcome> outcomes)
@@ -186,10 +212,13 @@ namespace Orbiters.MyAvatar.Editor
                 {
                     var scope = outcomes.Where(o => o.attachment != null).Select(o => o.attachment.transform).ToArray();
                     // Materials whose shader is missing have no slots: the accessory itself was still added.
+                    // Nothing was put on: the drop was textures (an archive or package holding only them), shown as a texture set.
+                    if (scope.Length == 0) host.ReleaseZone();
                     if (scope.Length > 0 && TextureChanges.Scoped(TextureMatching.Slots(avatar), scope.ToList()).Count == 0)
                         AccessoryService.Status(avatar, ((avatar.accessoryStatus ?? "") + " Its textures were not applied: its materials have no texture slot My Avatar can edit (is their shader installed?).").Trim(),
                             avatar.accessoryWarning, avatar.accessoryNotes);
-                    else await host.ApplyTextures(images, scope.Length > 0 ? scope : null, tail);
+                    else if (scope.Length > 0) await host.ApplyTextures(images, scope, tail);
+                    else await ApplyDropTextures(outcomes.FirstOrDefault(o => o.record != null || o.textureNote != null), images, tail);
                 }
             }
             finally
@@ -200,6 +229,27 @@ namespace Orbiters.MyAvatar.Editor
             // Every drop asks again: on a custom base, does it fit?
             _ = CheckFitsAsync(outcomes.Where(o => o.attachment).Select(o => o.attachment).ToList(), dropped: true);
             _ = NameAsync(outcomes.Where(o => o.attachment).Select(o => o.attachment).ToList());
+        }
+
+        // The textures of a drop that put nothing on are its result: the field says what they did and what the archive or
+        // package left out, and the drop's outcome is written once they are applied (or failed).
+        private async Task ApplyDropTextures(AccessoryService.Outcome outcome, string[] images, UndoTail tail)
+        {
+            var record = outcome?.record;
+            if (record != null) record.route = "accessory, then textures";
+            TextureDrops.Result result;
+            try { result = await host.ApplyTextures(images, null, tail); }
+            catch (Exception ex)
+            {
+                if (record != null) { string reason = DropLog.ReasonOf(ex); record.reason = reason == "error" ? "texture-import-failed" : reason; DropLog.Write(record); }
+                throw;
+            }
+            if (!string.IsNullOrEmpty(outcome?.textureNote)) host.AddDetail(outcome.textureNote);
+            if (record == null) return;
+            var (placed, pending) = result?.Counts() ?? (0, 0);
+            record.applied = placed; record.unmatched = pending; record.ignored += result?.Set?.Ignored ?? 0;
+            record.reason = result == null ? "cancelled" : "none";
+            DropLog.Write(record);
         }
 
         // A drop Unity finished after reloading its scripts: its images and AI help, as after any drop.
@@ -535,6 +585,7 @@ namespace Orbiters.MyAvatar.Editor
                     {
                         toggle.SetValueWithoutNotify(option.Current == 1);
                         AccessoryService.Status(avatar, "Could not change " + option.Label.ToLowerInvariant() + ": " + e.Message, true, avatar.accessoryNotes);
+                        MyAvatarIssueReporter.Reporter.Shown("Accessories: an item's option could not be changed.", exception: e);
                         return;
                     }
                     Schedule();
@@ -562,6 +613,7 @@ namespace Orbiters.MyAvatar.Editor
                         chosen = option.Current;
                         Show(chosen);
                         AccessoryService.Status(avatar, "Could not change " + option.Label.ToLowerInvariant() + ": " + e.Message, true, avatar.accessoryNotes);
+                        MyAvatarIssueReporter.Reporter.Shown("Accessories: an item's option could not be changed.", exception: e);
                         return;
                     }
                     Schedule();

@@ -223,7 +223,11 @@ namespace Orbiters.MyAvatar.Editor
             var editor = Resources.FindObjectsOfTypeAll<MyAvatarEditor>().FirstOrDefault(e => e != null && e.target == avatar && e.Accessories != null);
             if (editor != null) { editor.DropFromElsewhere(paths); return; }
             try { await AccessoryService.DropAsync(avatar, paths, (_, __) => { }, CancellationToken.None); }
-            catch (Exception ex) { AccessoryService.Status(avatar, ex.Message, true, avatar.accessoryNotes); }
+            catch (Exception ex)
+            {
+                AccessoryService.Status(avatar, ex.Message, true, avatar.accessoryNotes);
+                MyAvatarIssueReporter.Reporter.Shown("VRCLens: the work stopped with an exception.", exception: ex);
+            }
         }
 
         // ---- On the avatar ---------------------------------------------------------------------------------------
@@ -526,6 +530,7 @@ namespace Orbiters.MyAvatar.Editor
             {
                 notes.Add(new MyAvatar.AccessoryNote { text = "VRCLens was not set up: " + ex.Message, warning = true, vrcFury = !VrcFury.Installed });
                 AccessoryService.Status(avatar, "VRCLens was not set up: " + ex.Message, true, notes);
+                MyAvatarIssueReporter.Reporter.Shown("VRCLens: it was not set up.", exception: ex);
                 return;
             }
             var descriptor = root.GetComponent<VRCAvatarDescriptor>();

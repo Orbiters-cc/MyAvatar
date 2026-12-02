@@ -98,6 +98,48 @@ namespace Orbiters.MyAvatar.Editor.Tests
             Assert.That(avatar.accessoryStatus, Does.Not.Contain("left out"));
         }
 
+        // A drop that opens a choice ends when it is answered: its one event comes then, with what was put on.
+        [UnityTest] public IEnumerator ADropWithAChoiceReportsWhenAnswered()
+        {
+            var avatar = Avatar();
+            Prefab("Body Tentacles"); Prefab("Extra Tentacles");
+            var lines = new List<string>();
+            Action<string> listen = lines.Add;
+            DropLog.Written += listen;
+            try
+            {
+                yield return Wait(AccessoryService.DropAsync(avatar, new[] { folder }, (_, __) => { }, CancellationToken.None, new DropRecord { census = "1 folder", route = "accessory" }));
+                Assert.That(lines, Is.Empty, "the drop waits for the answer");
+                yield return Wait(AccessoryService.ChooseAsync(avatar, AccessoryService.AllOptions, (_, __) => { }, CancellationToken.None));
+                Assert.That(lines.Count, Is.EqualTo(1), string.Join("\n", lines));
+                StringAssert.Contains("route: accessory · 2 applied", lines[0]);
+                StringAssert.EndsWith("reason: none", lines[0]);
+            }
+            finally { DropLog.Written -= listen; }
+        }
+
+        // One item picked, then the rest dismissed: one event when the choice is done, counting the item put on.
+        [UnityTest] public IEnumerator ADismissedChoiceReportsWhatWasPutOn()
+        {
+            var avatar = Avatar();
+            Prefab("Body Tentacles"); Prefab("Extra Tentacles");
+            var lines = new List<string>();
+            Action<string> listen = lines.Add;
+            DropLog.Written += listen;
+            try
+            {
+                yield return Wait(AccessoryService.DropAsync(avatar, new[] { folder }, (_, __) => { }, CancellationToken.None, new DropRecord { census = "1 folder", route = "accessory" }));
+                var first = AccessoryService.PendingOptions(avatar, out _)[0].value;
+                yield return Wait(AccessoryService.ChooseAsync(avatar, first, (_, __) => { }, CancellationToken.None));
+                Assert.That(lines, Is.Empty, "another item is still offered");
+                AccessoryService.DismissChoice(avatar);
+                Assert.That(lines.Count, Is.EqualTo(1), string.Join("\n", lines));
+                StringAssert.Contains("1 applied", lines[0]);
+                StringAssert.EndsWith("reason: choice-dismissed", lines[0]);
+            }
+            finally { DropLog.Written -= listen; }
+        }
+
         // A waiting choice keeps only what it needs in the scene. "Add both" is one Undo step; an item that fails while being
         // put on is taken back alone (its copy destroyed, said in a note) and the other stays.
         [UnityTest] public IEnumerator ADropIsOneUndoStepAndAFailingItemIsTakenBackAlone()
@@ -140,7 +182,7 @@ namespace Orbiters.MyAvatar.Editor.Tests
             UnityEngine.Object.DestroyImmediate(hat);
             var section = new AccessoriesSection(avatar, new AccessoriesSection.Host
             {
-                Run = work => work(), AiOn = () => false, SetAi = _ => { }, ApplyTextures = (_, __, ___) => Task.CompletedTask, Background = _ => { },
+                Run = work => work(), AiOn = () => false, SetAi = _ => { }, ApplyTextures = (_, __, ___) => Task.FromResult<TextureDrops.Result>(null), Background = _ => { },
             });
             try
             {
@@ -178,7 +220,7 @@ namespace Orbiters.MyAvatar.Editor.Tests
             avatar.accessoryNotes.Add(new MyAvatar.AccessoryNote { text = "A refused file" });
             var section = new AccessoriesSection(avatar, new AccessoriesSection.Host
             {
-                Run = work => work(), AiOn = () => false, SetAi = _ => { }, ApplyTextures = (_, __, ___) => Task.CompletedTask, Background = _ => { },
+                Run = work => work(), AiOn = () => false, SetAi = _ => { }, ApplyTextures = (_, __, ___) => Task.FromResult<TextureDrops.Result>(null), Background = _ => { },
             });
             try
             {

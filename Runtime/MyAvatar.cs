@@ -204,6 +204,9 @@ namespace Orbiters.MyAvatar
         // Generated channel-packed/inverted map; the source texture remains available for reassignment.
         public Texture2D appliedTexture, appliedTextureBeforeLast;
         public string fileName;
+        // The folders the file was found in below the dropped folder ("Hair/2K"), "" when none: shown with its name and
+        // read by the matcher as part of it.
+        public string folder;
         public string role;
         public string reason;
         public string suggestedMaterialName;

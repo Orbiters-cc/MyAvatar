@@ -23,9 +23,13 @@
 
 .drop-zone__done { padding: 16px 16px 12px 16px; }
 .drop-zone__status, .drop-zone__background { flex-direction: row; align-items: center; }
+/* A status that wraps keeps clear of the AI switch in the field's top-right corner. */
+.drop-zone__status { padding-right: 22px; }
 .drop-zone__dot { width: 8px; height: 8px; border-radius: 4px; margin-right: 8px; flex-shrink: 0; background-color: #00DA6D; }
 .drop-zone__background .drop-zone__dot { background-color: #8a7dff; }
 .drop-zone__status-label { color: #ffffff; -unity-font-style: bold; font-size: 13px; white-space: normal; flex-shrink: 1; }
+/* What a drop left out and why: under the status, aligned with its text (dot 8px + 8px gap). */
+.drop-zone__detail { margin: 4px 0 0 16px; padding: 0; font-size: 11px; color: #b4b4b4; white-space: normal; }
 .drop-zone__background { margin-top: 6px; }
 .drop-zone__background-label { color: #b9b1ff; font-size: 11px; white-space: normal; flex-shrink: 1; }
 .drop-zone__actions { flex-direction: row; margin-top: 12px; }
@@ -144,6 +148,8 @@
 /* Parameters */
 /* Footer */
 .myavatar-credit { margin: 4px 0 14px 0; }
+/* The Toolkit's one-time card saying My Avatar's diagnostics are sent, at the bottom of the page. */
+.myavatar-diagnostics { margin: 0 24px 10px 24px; }
 .drop-zone__ai { position: absolute; top: 6px; right: 8px; width: 28px; height: 28px; border-radius: 14px; align-items: center; justify-content: center; transition-property: background-color, scale; transition-duration: 0.14s, 0.2s; transition-timing-function: ease-out, ease-out-back; }
 .drop-zone__ai-icon { width: 18px; height: 18px; --icon-color: #5f5f5f; }
 .drop-zone__ai--available { cursor: link; }

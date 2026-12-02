@@ -256,12 +256,7 @@ namespace Orbiters.MyAvatar.Editor
             parent.Add(chip);
         }
 
-        private void SetNote(string text, bool warning)
-        {
-            note.text = text ?? string.Empty;
-            note.style.display = string.IsNullOrEmpty(text) ? DisplayStyle.None : DisplayStyle.Flex;
-            note.EnableInClassList("warning", warning);
-        }
+        private void SetNote(string text, bool warning) => AvatarSection.ShowNote(note, text, warning, "Versioning", null);
 
         // "https://github.com/you/avatar.git" or "git@gitlab.com:you/avatar.git" → "github.com/you/avatar".
         private static string RemoteName(string url)

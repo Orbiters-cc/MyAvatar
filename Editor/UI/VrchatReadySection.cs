@@ -195,7 +195,10 @@ namespace Orbiters.MyAvatar.Editor
                 license.EnableInClassList("warning", vrm.Restricted);
                 frame.Frame.Add(license);
             }
-            if (failure != null) { var error = new Label(failure); error.AddToClassList("ft-note"); error.AddToClassList("warning"); frame.Frame.Add(error); }
+            if (failure != null)
+            {
+                var error = new Label(failure); error.AddToClassList("ft-note"); error.AddToClassList("warning"); frame.Frame.Add(error);
+            }
         }
 
         private void ShowDone(string summary)

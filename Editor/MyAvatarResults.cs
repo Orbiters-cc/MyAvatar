@@ -63,7 +63,8 @@ namespace Orbiters.MyAvatar.Editor
             var card = new VisualElement(); card.AddToClassList("texture-card");
             var image = new Image { image = entry.texture, scaleMode = ScaleMode.ScaleToFit }; image.AddToClassList("texture-preview"); card.Add(image);
             var text = new VisualElement(); text.AddToClassList("texture-text"); card.Add(text);
-            var filename = new Label(entry.fileName); filename.AddToClassList("filename"); text.Add(filename);
+            // With the folders it came from: a pack's "BaseColor.png" files are told apart by them ("Hair/BaseColor.png").
+            var filename = new Label(string.IsNullOrEmpty(entry.folder) ? entry.fileName : entry.folder + "/" + entry.fileName); filename.AddToClassList("filename"); text.Add(filename);
             var reason = new Label(entry.reason) { tooltip = entry.reason }; reason.AddToClassList("reason"); text.Add(reason);
             var actions = new VisualElement(); actions.AddToClassList("texture-actions"); text.Add(actions);
             void Choose(TextureSlot slot)

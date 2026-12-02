@@ -129,6 +129,8 @@ namespace Orbiters.MyAvatar.Editor.Optimization
                     Debug.LogException(ex.InnerException ?? ex);
                     Debug.LogError("[My Avatar] Optimization: " + ex.Message + " The upload stopped instead. Turn that change off under Custom, " +
                                    "or optimization off, to upload.");
+                    MyAvatarIssueReporter.Reporter.Event("Upload optimization (" + plan.Level + ") stopped the upload: " + ex.Pass + " failed; " +
+                                                         plan.Report + plan.Report.Took() + ".");
                     return false;
                 }
                 return true;
@@ -161,6 +163,8 @@ namespace Orbiters.MyAvatar.Editor.Optimization
                 planned.Plan = null;
                 RunMaterials(context.Avatar, plan.Passes, plan.Report, plan.Textures);
                 Debug.Log("[My Avatar] Optimization (" + plan.Level + "): " + plan.Report + plan.Report.Took() + ".");
+                // Counts and pass names only (Report names nothing of the avatar).
+                MyAvatarIssueReporter.Reporter.Event("Upload optimization (" + plan.Level + ") done: " + plan.Report + plan.Report.Took() + ".");
                 return true;
             }
         }

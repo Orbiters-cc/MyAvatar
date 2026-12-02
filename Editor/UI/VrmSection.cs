@@ -41,6 +41,8 @@ namespace Orbiters.MyAvatar.Editor
         private static readonly System.Collections.Generic.Dictionary<int, VrmExport.Job> Jobs = new System.Collections.Generic.Dictionary<int, VrmExport.Job>();
 
         private readonly MyAvatar avatar;
+        // The export whose stop was sent to diagnostics.
+        private object reportedJob;
         private readonly VisualElement hero;
         private Label status;
         private Button export, warudo;
@@ -198,7 +200,16 @@ namespace Orbiters.MyAvatar.Editor
                     : "Writing the VRM…";
             }
             else if (missing != null) status.text = missing;
-            else if (job?.Error != null) { status.text = "The export stopped: " + job.Error; status.AddToClassList("warning"); }
+            else if (job?.Error != null)
+            {
+                status.text = "The export stopped: " + job.Error; status.AddToClassList("warning");
+                // Shown, not always logged (a build step's stop): sent once per export, not at each refresh.
+                if (!ReferenceEquals(reportedJob, job))
+                {
+                    reportedJob = job;
+                    MyAvatarIssueReporter.ShownOnAvatar("VRM export", status.text, avatar);
+                }
+            }
             else if (job != null && job.Warudo) status.text = "In Warudo's characters: " + Path.GetFileName(job.Path) + " (" + VrcLoadingBar.Format(job.Bytes) + "). Pick it under Character › Source.";
             else if (job != null) status.text = "Saved " + Path.GetFileName(job.Path) + " (" + VrcLoadingBar.Format(job.Bytes) + ")";
             else status.text = "Builds a hidden copy first, as an upload does: VRCFury freezes the editor for a few seconds.";

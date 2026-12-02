@@ -75,6 +75,21 @@ namespace Orbiters.MyAvatar.Editor.Tests
             Assert.AreEqual("EyesMap_Green", glow.material ? glow.material.name : glow.reason);
         }
 
+        // A pack with one folder per part and the same file names in each ("Hair/BaseColor.png", "Body/BaseColor.png"): the
+        // folders tell the files apart, and their names alone don't.
+        [Test] public void FolderNamesPlaceFilesOfTheSameName()
+        {
+            var avatar = Avatar(("HairMatt", "Hair_BaseMap"), ("BodyMatt", "Body_BaseMap"));
+            var hair = TextureEntry("BaseColor.png", "color"); hair.folder = "Hair/2K";
+            var body = TextureEntry("BaseColor.png", "color"); body.folder = "Body/2K";
+            TextureMatching.Match(new List<TextureEntry> { hair, body }, TextureMatching.Slots(avatar), new Dictionary<Texture2D, TextureStats>(), new Dictionary<string, List<TextureMemory.Slot>>());
+            Assert.AreEqual("HairMatt", hair.material ? hair.material.name : hair.reason);
+            Assert.AreEqual("BodyMatt", body.material ? body.material.name : body.reason);
+            var bare = TextureEntry("BaseColor.png", "color");
+            TextureMatching.Match(new List<TextureEntry> { bare }, TextureMatching.Slots(avatar), new Dictionary<Texture2D, TextureStats>(), new Dictionary<string, List<TextureMemory.Slot>>());
+            Assert.IsNull(bare.material, "without its folder the name says nothing of the part");
+        }
+
         [Test] public void AnUndecidedTextureNamesTheRunnerUp()
         {
             var avatar = Avatar(("BodyMatt", "Body_BaseMap"), ("EyesMap_Green", "Eyes_Green"), ("MiscMatt", "Misc_BaseMap"));

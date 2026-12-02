@@ -340,6 +340,9 @@ namespace Orbiters.MyAvatar.Editor
             catch (Exception ex)
             {
                 EndWork();
+                // Shown on the fit card, not logged: sent as the exception, without its message (it may name the accessory).
+                MyAvatarIssueReporter.Reporter.Shown("Accessory placement failed.", exception: ex);
+                RecordFit("placement", "failed", null);
                 UpdateFit(note, n => { n.fitNext = AccessoryFit.Place; n.fit = AccessoryFit.Failed; n.text = ex.Message; n.warning = true; });
             }
         }
@@ -373,18 +376,26 @@ namespace Orbiters.MyAvatar.Editor
                 var result = await AccessoryFit.RunAsync(avatar, attachment, mode, original, asked.fitShapeNames, asked.fitKey, ReportWork, workCancellation.Token);
                 ReportWork(1f, "Done");
                 EndWork();
+                string run = mode == RefitMode.Fit ? "fit" : "shapes";
                 // The custom base changed before or during the refit: the question is asked again for the new one.
                 if (result == null)
                 {
+                    RecordFit(run, "asked again (the custom base changed)", null);
                     AskAgain(attachment);
                     return;
                 }
                 var failed = result.Failed;
                 if (result.Cancelled)
                 {
+                    RecordFit(run, "cancelled", result);
                     CancelledFit(note, attachment);
                     return;
                 }
+                RecordFit(run, result.Refitted == 0 && failed.Count > 0 ? "failed" : failed.Count > 0 || result.Rough ? "done, rough" : "done", result);
+                // Shown on the fit card, not logged.
+                if (result.Refitted == 0 && failed.Count > 0)
+                    MyAvatarIssueReporter.Reporter.Shown("Accessory " + run + " failed: " + Orbiters.Toolkit.Editor.OrbitersIssueReporter.WithoutNames(
+                        failed[0].Outcome.Error, FitNames(attachment, result)));
                 // Nothing was refitted and nothing failed: it already had every shape. No question left, no false "done".
                 if (result.Refitted == 0 && failed.Count == 0)
                 {
@@ -405,14 +416,42 @@ namespace Orbiters.MyAvatar.Editor
             catch (OperationCanceledException)
             {
                 EndWork();
+                RecordFit(mode == RefitMode.Fit ? "fit" : "shapes", "cancelled", null);
                 CancelledFit(note, attachment);
             }
             catch (Exception ex)
             {
                 EndWork();
+                MyAvatarIssueReporter.Reporter.Shown("Accessory " + (mode == RefitMode.Fit ? "fit" : "shapes") + " failed.", exception: ex);
+                RecordFit(mode == RefitMode.Fit ? "fit" : "shapes", "failed", null);
                 UpdateFit(note, n => { n.fit = AccessoryFit.Failed; n.fitNext = action; n.text = ex.Message; n.warning = true; });
             }
             finally { original?.Dispose(); }
+        }
+
+        // The names a fit's texts may hold: the accessory's, the avatar's and its meshes' and their objects'.
+        private string[] FitNames(OrbitersAttachment attachment, RefitBatchResult result)
+        {
+            var names = new List<string> { attachment ? attachment.name : null, avatar ? avatar.name : null };
+            foreach (var item in result.Items)
+            {
+                if (item?.Renderer == null) continue;
+                names.Add(item.Renderer.name);
+                if (item.Renderer.sharedMesh != null) names.Add(item.Renderer.sharedMesh.name);
+            }
+            return names.ToArray();
+        }
+
+        // An accessory's placement, fit or shapes run ended: My Avatar's diagnostics get a note of how, with counts and the time
+        // it took, never the accessory's, avatar's or meshes' names.
+        private void RecordFit(string run, string outcome, RefitBatchResult result)
+        {
+            double seconds = Math.Max(0, UnityEditor.EditorApplication.timeSinceStartup - workStartedAt);
+            string counts = result == null ? string.Empty : string.Format(System.Globalization.CultureInfo.InvariantCulture,
+                ", {0} of {1} meshes refitted, {2} failed, {3} reused, {4} skipped, {5} shapes",
+                result.Refitted, result.Items.Count, result.Failed.Count, result.Items.Count(i => i.Reused), result.Items.Count(i => i.Skipped), result.Shapes);
+            MyAvatarIssueReporter.Reporter.Event(string.Format(System.Globalization.CultureInfo.InvariantCulture,
+                "Accessory {0} {1}{2}; {3:0.0} s", run, outcome, counts, seconds));
         }
 
         private void CancelledFit(MyAvatar.AccessoryNote note, OrbitersAttachment attachment)

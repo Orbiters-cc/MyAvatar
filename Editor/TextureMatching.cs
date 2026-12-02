@@ -223,6 +223,9 @@ namespace Orbiters.MyAvatar.Editor
             return role;
         }
 
+        /// <summary>A name that says a map's role and nothing else ("Normal", "Albedo maps"), not a part ("HairColor").</summary>
+        internal static bool RoleOnly(string name) => FileRole(name) != "unknown" && Identity(name).Count == 0;
+
         private static readonly Regex AsciiLettersAndDigits = new Regex("[^a-zA-Z0-9]");
 
         internal static string SlotRole(string property, string description)
@@ -364,6 +367,27 @@ namespace Orbiters.MyAvatar.Editor
                 if (words[i].Length > 1 && !words[i].All(char.IsDigit) && words[i + 1].All(char.IsDigit) && !RoleWords.Any(r => r.words.Contains(words[i])))
                     identity.Add(Stem(words[i]) + "#" + (words[i + 1].TrimStart('0') is var number && number.Length > 0 ? number : "0"));
             return identity;
+        }
+
+        // Common part names, for avatars whose materials are named otherwise ("Material.001"). Synonyms extend them.
+        private static readonly string[] PartWords = { "body", "head", "face", "hair", "eye", "teeth", "tongue", "mouth", "ear", "tail", "horn", "wing",
+            "hand", "leg", "arm", "foot", "feet", "paw", "fur", "nail", "claw", "lash", "cloth", "shirt", "pant", "shoe", "hat", "jacket" };
+
+        /// <summary>
+        /// Whether a folder's name names a part of the avatar: a word of its materials, meshes or objects, or a common part
+        /// name ("Hair", "Body_Textures"). Read on any thread once made.
+        /// </summary>
+        internal static Func<string, bool> NamesPart(List<TextureSlot> slots)
+        {
+            var words = new HashSet<string>(PartWords);
+            foreach (var slot in slots)
+            {
+                words.UnionWith(Identity(slot.materialName));
+                foreach (var renderer in slot.renderers) words.UnionWith(Identity(renderer));
+                words.UnionWith(slot.namingWords);
+            }
+            words.RemoveWhere(w => w.IndexOf('#') >= 0);
+            return name => Identity(name).Any(word => word.IndexOf('#') < 0 && Best(word, words) >= 1);
         }
 
         // 1 for equal tokens or a prefix of at least three letters ("bodymatt" ~ "body", "ulti" ~ "ultiv"), 0.6 for synonyms.
@@ -551,7 +575,8 @@ namespace Orbiters.MyAvatar.Editor
             var slotBag = slots.ToDictionary(s => s, s => Named(shown[s]));
             // Tokens shared by most of the dropped files (a common export prefix) do not tell files apart, nor do the words
             // several sets start with ("<model> hairs for substance_EyeMatt…", "…_MiscMatt…"): what follows does.
-            var identities = textures.ToDictionary(t => t, t => new HashSet<string>(Named(Bare(t))));
+            // The folders a file was found in name it too ("Hair/BaseColor.png" in a pack with one folder per part).
+            var identities = textures.ToDictionary(t => t, t => new HashSet<string>(string.IsNullOrEmpty(t.folder) ? Named(Bare(t)) : Named(Bare(t)).Concat(IdentityOf(t.folder))));
             if (textures.Count >= 4)
                 foreach (var common in identities.Values.SelectMany(i => i).GroupBy(w => w).Where(g => g.Count() > textures.Count / 2).Select(g => g.Key).ToList())
                     foreach (var identity in identities.Values) identity.Remove(common);
@@ -786,7 +811,7 @@ namespace Orbiters.MyAvatar.Editor
 
         private static TextureEntry Link(TextureEntry source, TextureSlot slot, string reason)
         {
-            var entry = new TextureEntry { texture = source.texture, sourceKey = source.sourceKey, fileName = source.fileName, role = source.role };
+            var entry = new TextureEntry { texture = source.texture, sourceKey = source.sourceKey, fileName = source.fileName, folder = source.folder, role = source.role };
             Assign(entry, slot, source.confidence > 0 ? source.confidence : .95f, reason);
             return entry;
         }

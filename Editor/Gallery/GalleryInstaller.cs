@@ -240,11 +240,16 @@ namespace Orbiters.MyAvatar.Editor.Gallery
         internal static void Fail(GalleryJob job, string error)
         {
             job.error = error;
+            // Shown on the item's card, not logged; diagnostics get it without the names it holds (the item's, the avatar's,
+            // the creator's, the setup's and the objects placed).
+            MyAvatarIssueReporter.Reporter.Shown("Gallery " + (job.updateOf != null ? "update" : "install") + " failed at " + job.stage + ": " +
+                OrbitersIssueReporter.WithoutNames(error, Names(job)));
             Finish(job, GalleryJob.Failed, error);
         }
 
         private static void Finish(GalleryJob job, string stage, string status)
         {
+            RecordEnd(job, stage);
             job.stage = stage; job.status = status; job.waiting = null; job.importing = false; job.installingDependencies = false;
             job.packages = null;
             if (stage != GalleryJob.Failed) DeleteStaged(job);
@@ -255,6 +260,41 @@ namespace Orbiters.MyAvatar.Editor.Gallery
                 Debug.LogWarning("[My Avatar] " + job.assetName + ": " + ex.Message + ".");
                 GalleryJournal.Notify(job);
             }
+        }
+
+        // The names a job's texts may hold: the item's, its version's and setup's, the avatar's, the creator's, and the
+        // objects and files it placed or imported.
+        internal static string[] Names(GalleryJob job)
+        {
+            var names = new List<string> { job.assetName, job.avatarName, job.creatorName, job.setupLabel, job.setupKey };
+            foreach (string placed in job.placed ?? new List<string>())
+            {
+                if (string.IsNullOrEmpty(placed)) continue;
+                names.Add(placed);
+                names.Add(Path.GetFileNameWithoutExtension(placed.Replace('\\', '/').Split('/').Last()));
+            }
+            foreach (var setup in job.manifest?.setups ?? new List<GallerySetup>())
+            {
+                names.Add(setup?.label);
+                foreach (var prefab in setup?.prefabs ?? new List<GallerySetupPrefab>())
+                    if (prefab != null) { names.Add(prefab.name); if (!string.IsNullOrEmpty(prefab.path)) names.Add(Path.GetFileNameWithoutExtension(prefab.path)); }
+            }
+            foreach (string file in new[] { job.packagePath, job.importPath })
+                if (!string.IsNullOrEmpty(file)) names.Add(Path.GetFileNameWithoutExtension(file));
+            return names.ToArray();
+        }
+
+        // An install or update ended: My Avatar's diagnostics get a note of how, with the item's and release's ids, counts and
+        // the time it took; never the item's, avatar's or files' names.
+        private static void RecordEnd(GalleryJob job, string stage)
+        {
+            string what = (job.updateOf != null ? "update" : "install") + (job.assetId == 0 ? " (creator's local test)" : "");
+            string how = stage == GalleryJob.Complete ? "done" : (stage == GalleryJob.Failed ? "failed" : "cancelled") + " at " + job.stage;
+            double seconds = job.createdAt > 0 ? TimeSpan.FromTicks(Math.Max(0, DateTime.UtcNow.Ticks - job.createdAt)).TotalSeconds : 0;
+            MyAvatarIssueReporter.Reporter.Event(string.Format(System.Globalization.CultureInfo.InvariantCulture,
+                "Gallery {0} {1}: item {2}, release {3}, {4} placed, {5} files imported, {6} dependencies, {7:0.0} MB; {8:0.0} s",
+                what, how, job.assetId, job.releaseId, job.placed?.Count ?? 0, job.importGuids?.Count ?? 0, job.dependencies?.Count ?? 0,
+                job.sizeBytes / (1024d * 1024d), seconds));
         }
 
         // ---- Checks before anything is downloaded ----

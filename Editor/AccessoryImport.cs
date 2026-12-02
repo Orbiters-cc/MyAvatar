@@ -27,16 +27,15 @@ namespace Orbiters.MyAvatar.Editor
         internal const int MaxPackageRecords = 40000;
         internal const long MaxPackageNameBytes = 4L * 1024 * 1024;
         private static readonly string[] Models = { ".fbx", ".obj" };
-        private static readonly string[] Images = { ".png", ".jpg", ".jpeg", ".tga" };
         private static readonly string[] Docs = { ".txt", ".md" };
         // What an OBJ's material libraries may bring along: images Unity imports as textures, nothing else.
         private static readonly string[] MaterialLibraries = { ".mtl" };
         private static readonly string[] MapImages = { ".png", ".jpg", ".jpeg", ".tga", ".bmp", ".tif", ".tiff", ".psd", ".gif", ".exr", ".hdr" };
         // MTL statements naming an image: every "map_…" plus the older names without the prefix.
         private static readonly string[] MapStatements = { "map_", "bump", "disp", "decal", "refl", "norm" };
-        // Pictures shipped for people, not materials: setting screenshots, previews, guides.
-        private static readonly System.Text.RegularExpressions.Regex NotTexture = new System.Text.RegularExpressions.Regex(
-            "settings|screenshot|preview|thumbnail|promo|banner|guide|credits|readme|instructions|showcase", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+        // Folders are read this deep for models and packages; below that (a texture pack's part / variant / size folders),
+        // only for images, as deep as a texture drop reads.
+        internal const int MaxItemDepth = 3;
 
         [Serializable]
         internal sealed class Doc { public string name, text; }
@@ -52,6 +51,16 @@ namespace Orbiters.MyAvatar.Editor
             public List<Companion> companions = new List<Companion>();
             public List<Doc> docs = new List<Doc>();
             public List<string> refused = new List<string>();
+            /// <summary>Source files that are not Unity models (.blend, .max): shown with the accessories, never with textures.</summary>
+            public List<string> sources = new List<string>();
+            /// <summary>The extensions of the files that are none of the above (a .blend, a Substance file): never names.</summary>
+            public List<string> others = new List<string>();
+            /// <summary>What a texture result of this drop also says (what a texture-only package left out).</summary>
+            public List<string> notes = new List<string>();
+            /// <summary>Links (symbolic links, junctions) inside the drop, not followed.</summary>
+            public int links;
+            /// <summary>More than <see cref="TextureImport.MaxEntries"/> files and folders: the rest was not read.</summary>
+            public bool partial;
             /// <summary>This drop's own folder for opened archives, removed once the drop is done.</summary>
             public string staging;
         }
@@ -71,6 +80,12 @@ namespace Orbiters.MyAvatar.Editor
             public List<string> code = new List<string>();
             /// <summary>GUIDs of the prefabs and models it brings.</summary>
             public List<string> guids = new List<string>();
+            /// <summary>GUIDs of the textures it brings: the drop's textures when it brings nothing to put on.</summary>
+            public List<string> images = new List<string>();
+            /// <summary>Those textures' GUIDs and paths in the package.</summary>
+            public List<(string guid, string path)> imageEntries = new List<(string, string)>();
+            /// <summary>It brings only textures (with their materials and readmes): a texture pack.</summary>
+            public bool texturesOnly;
             public List<UnityPackagePreview.Change> replaced = new List<UnityPackagePreview.Change>();
             public List<Doc> docs = new List<Doc>();
         }
@@ -79,24 +94,33 @@ namespace Orbiters.MyAvatar.Editor
         private sealed class Budget : ArchiveBudget
         {
             public int archives;
+            /// <summary>Files and folders read, opened archives' included.</summary>
+            public int walked;
             public Budget() : base(MaxArchiveEntries, MaxArchiveBytes, MaxArchiveBytes, 0, "drop") { }
         }
 
         /// <summary>
-        /// Whether a drop holds clothes or accessories (packages, archives, prefabs, models), not only textures. Background thread:
-        /// folders are looked into three levels deep, at most a few thousand entries.
+        /// Whether a drop holds clothes or accessories (packages, archives, prefabs, models), not only textures: in what was
+        /// dropped, or in its folders <see cref="MaxItemDepth"/> levels deep. Read from the drop's one listing.
         /// </summary>
-        internal static bool HoldsAccessory(IEnumerable<string> paths, string projectRoot)
+        internal static bool HoldsAccessory(TextureImport.Listing listing) =>
+            listing.items.Any(item => (item.folders == null || item.folders.Length < MaxItemDepth) && ItemFile(item.path));
+
+        /// <summary>The same, listing the drop first (background thread).</summary>
+        internal static bool HoldsAccessory(IEnumerable<string> paths, string projectRoot) =>
+            HoldsAccessory(TextureImport.List(paths.Select(p => Absolute(p, projectRoot))));
+
+        private static bool ItemFile(string path)
         {
-            int seen = 0;
-            bool Holds(string path, int depth)
-            {
-                if (++seen > 4000) return false;
-                if (Directory.Exists(path)) return depth < 3 && SafeEntries(path).Any(entry => Holds(entry, depth + 1));
-                string ext = Ext(path);
-                return ext == ".unitypackage" || ext == ".zip" || ext == ".prefab" || Models.Contains(ext);
-            }
-            return paths.Any(p => Holds(Absolute(p, projectRoot), 0));
+            string ext = Ext(path);
+            return ext == ".unitypackage" || ext == ".zip" || ext == ".prefab" || Models.Contains(ext);
+        }
+
+        // What a texture pack's package may hold besides textures: their materials, readmes, and folders.
+        private static bool TexturePackFile(string path)
+        {
+            string ext = Ext(path);
+            return ext.Length == 0 || TextureImport.Supported(path) || ext == ".mat" || ext == ".pdf" || Docs.Contains(ext);
         }
 
         // Background thread: no Unity API. Archives open into the drop's own staging folder.
@@ -119,6 +143,8 @@ namespace Orbiters.MyAvatar.Editor
                     foreach (var file in SafeFiles(dir).Where(f => Docs.Contains(Ext(f)))) AddDoc(drop.docs, Path.GetFileName(file), () => ReadDoc(file));
             }
             drop.assets = drop.assets.Distinct().ToList();
+            if (drop.links > 0) drop.refused.Add($"{drop.links} link{(drop.links == 1 ? "" : "s")} to other places on the disk left out: My Avatar reads only what is really inside what you drop.");
+            if (drop.partial) drop.refused.Add("Only the first " + TextureImport.MaxEntries.ToString("N0", System.Globalization.CultureInfo.InvariantCulture) + " files and folders of this drop were read.");
             return drop;
         }
 
@@ -126,14 +152,22 @@ namespace Orbiters.MyAvatar.Editor
         {
             // macOS archive metadata: "__MACOSX" folders and "._name" resource forks are not the files they are named after.
             if (Path.GetFileName(path) == "__MACOSX" || Path.GetFileName(path).StartsWith("._", StringComparison.Ordinal)) return;
+            // Inside what was dropped, every entry counts against the drop's bound as it is read, and links (symbolic links,
+            // junctions) lead elsewhere on the disk: they are counted and not followed.
+            if (depth > 0)
+            {
+                if (++budget.walked > TextureImport.MaxEntries) { drop.partial = true; return; }
+                if (IsLink(path)) { drop.links++; return; }
+            }
             if (Directory.Exists(path))
             {
-                if (depth > 3) return;
-                foreach (var entry in SafeEntries(path)) Add(drop, entry, root, projectRoot, staging, parents, budget, depth + 1);
+                if (depth > TextureImport.MaxDepth + 1) return;
+                foreach (var entry in SafeEntries(path, TextureImport.MaxEntries - budget.walked + 1)) Add(drop, entry, root, projectRoot, staging, parents, budget, depth + 1);
                 return;
             }
             if (!File.Exists(path)) return;
             string ext = Ext(path), name = Path.GetFileName(path);
+            if (depth > MaxItemDepth + 1 && !TextureImport.Supported(path)) { drop.others.Add(ext); return; }
             string asset = ProjectPath(path, projectRoot);
             if (ext == ".unitypackage") drop.packages.Add(path);
             else if (ext == ".zip" && depth < 3)
@@ -163,11 +197,15 @@ namespace Orbiters.MyAvatar.Editor
                 }
                 if (depth == 0) parents.Add(Path.GetDirectoryName(path));
             }
-            else if (Images.Contains(ext)) { if (!NotTexture.IsMatch(name)) drop.images.Add(path); }
+            else if (TextureImport.Supported(path)) { if (!TextureImport.NotTexture.IsMatch(Path.GetFileNameWithoutExtension(name))) drop.images.Add(path); }
             else if (Docs.Contains(ext)) AddDoc(drop.docs, name, () => ReadDoc(path));
             else if (ext == ".blend" || ext == ".max" || ext == ".stl" || ext == ".ma" || ext == ".mb")
-                drop.refused.Add(name + ": a source file, not a Unity model. Export it as FBX first.");
+            {
+                drop.sources.Add(name + ": a source file, not a Unity model. Export it as FBX first.");
+                drop.others.Add(ext);
+            }
             else if (ext == ".unity") drop.refused.Add(name + ": setup scenes are not supported yet. Drop the model or prefab it uses.");
+            else drop.others.Add(ext);
         }
 
         // Why a ZIP was not opened, in words that lead to the fix: a path too long for Windows says how much shorter the
@@ -280,7 +318,7 @@ namespace Orbiters.MyAvatar.Editor
             {
                 if (name.Length == 0 || Path.IsPathRooted(name) || !extensions.Contains(Ext(name))) return null;
                 string full = Full(Path.Combine(Path.GetDirectoryName(from), name));
-                return full.StartsWith(inside, StringComparison.OrdinalIgnoreCase) && File.Exists(full) ? full : null;
+                return full.StartsWith(inside, StringComparison.OrdinalIgnoreCase) && File.Exists(full) && !ThroughLink(inside, full) ? full : null;
             }
             catch (Exception ex) when (ex is ArgumentException || ex is NotSupportedException || ex is PathTooLongException) { return null; }
         }
@@ -314,6 +352,10 @@ namespace Orbiters.MyAvatar.Editor
             review.replaced = preview.Replaced;
             var imported = preview.Added.Concat(preview.Replaced).Concat(preview.Unchanged).ToList();
             review.guids = imported.Where(c => AccessoryCandidates.IsItem(c.PackagePath)).Select(c => c.Guid).ToList();
+            var images = imported.Where(c => TextureImport.Supported(c.PackagePath) && !TextureImport.NotTexture.IsMatch(Path.GetFileNameWithoutExtension(c.PackagePath))).ToList();
+            review.images = images.Select(c => c.Guid).ToList();
+            review.imageEntries = images.Select(c => (c.Guid, c.PackagePath)).ToList();
+            review.texturesOnly = review.guids.Count == 0 && review.code.Count == 0 && images.Count > 0 && imported.All(c => TexturePackFile(c.PackagePath));
             if (preview.Skipped.Count > 0)
                 review.note = $"{name}: {preview.Skipped.Count} file{(preview.Skipped.Count == 1 ? "" : "s")} for Packages/ left out. My Avatar never changes packages: install them with the VRChat Creator Companion.";
             if (imported.Count == 0) return review;
@@ -326,6 +368,33 @@ namespace Orbiters.MyAvatar.Editor
             }
             review.package = new Package { name = name, path = import, sha256 = await Task.Run(() => UnityPackageFiles.FileHash(import), cancellation) };
             return review;
+        }
+
+        /// <summary>
+        /// For a texture pack's package in a drop that puts nothing on: keeps for the import only the textures the drop will use
+        /// (<see cref="TextureImport.Select"/>: one size, format and variant of each map, <see cref="TextureImport.MaxFiles"/> at
+        /// most), so the rest is never imported. Package entries carry no sizes, so the 1 GB bound is not applied here; the
+        /// package itself is bounded by <see cref="MaxArchiveBytes"/>. Says in the drop's notes what was left out.
+        /// </summary>
+        internal static async Task KeepTexturesAsync(Review review, Drop drop, Func<string, bool> namesPart, CancellationToken cancellation)
+        {
+            if (!review.texturesOnly || review.package == null || review.imageEntries.Count == 0) return;
+            var listing = new TextureImport.Listing();
+            foreach (var (_, path) in review.imageEntries) listing.items.Add(new TextureImport.Listing.Item { path = path });
+            TextureImport.TextureSet set;
+            try { set = TextureImport.Select(listing, namesPart); }
+            catch (DropRefused) { return; }
+            var byPath = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var (guid, path) in review.imageEntries) byPath[Path.GetFullPath(path)] = guid;
+            var keep = new HashSet<string>(set.files.Select(f => byPath[f]), StringComparer.OrdinalIgnoreCase);
+            if (keep.Count == review.imageEntries.Count) return;
+            string source = review.package.path, reduced = Path.Combine(Path.GetDirectoryName(source), Guid.NewGuid().ToString("N") + ".unitypackage");
+            await Task.Run(() => UnityPackageFiles.CopyEntries(source, reduced, keep), cancellation);
+            review.package = new Package { name = review.package.name, path = reduced, sha256 = await Task.Run(() => UnityPackageFiles.FileHash(reduced), cancellation) };
+            review.images = keep.ToList();
+            review.imageEntries = review.imageEntries.Where(e => keep.Contains(e.guid)).ToList();
+            string summary = set.Summary();
+            if (summary != null) drop.notes.Add(review.name + ": only the textures used were imported. " + summary);
         }
 
         /// <summary>Whether the package to import is still the file the user was asked about.</summary>
@@ -483,11 +552,30 @@ namespace Orbiters.MyAvatar.Editor
         private static bool IsBelowAssets(string dir, string projectRoot) =>
             dir.Replace('\\', '/').StartsWith(projectRoot.TrimEnd('/') + "/Assets/", StringComparison.OrdinalIgnoreCase);
 
-        private static IEnumerable<string> SafeEntries(string dir)
+        // At most `limit` entries, listed as they are read: a folder of a million files is never listed whole.
+        private static IEnumerable<string> SafeEntries(string dir, int limit)
         {
-            try { return Directory.EnumerateFileSystemEntries(dir).Select(p => p.Replace('\\', '/')).ToList(); }
-            catch (IOException) { return Enumerable.Empty<string>(); }
-            catch (UnauthorizedAccessException) { return Enumerable.Empty<string>(); }
+            var entries = new List<string>();
+            try { foreach (var entry in Directory.EnumerateFileSystemEntries(dir)) { if (entries.Count >= Math.Max(0, limit)) break; entries.Add(entry.Replace('\\', '/')); } }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
+            return entries;
+        }
+
+        // A symbolic link or junction (or an entry whose kind can't be read): never followed.
+        private static bool IsLink(string path)
+        {
+            try { return (File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0; }
+            catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException || ex is ArgumentException || ex is NotSupportedException) { return true; }
+        }
+
+        // Whether a file inside a dropped folder is reached through a link between that folder and it.
+        private static bool ThroughLink(string inside, string full)
+        {
+            string top = inside.TrimEnd('/');
+            for (string current = full.TrimEnd('/'); current != null && current.Length > top.Length; current = Path.GetDirectoryName(current)?.Replace('\\', '/'))
+                if (IsLink(current)) return true;
+            return false;
         }
 
         private static IEnumerable<string> SafeDirectories(string dir)
@@ -499,7 +587,7 @@ namespace Orbiters.MyAvatar.Editor
 
         private static IEnumerable<string> SafeFiles(string dir)
         {
-            try { return Directory.EnumerateFiles(dir).ToList(); }
+            try { return Directory.EnumerateFiles(dir).Take(TextureImport.MaxEntries).Where(f => !IsLink(f)).ToList(); }
             catch (IOException) { return Enumerable.Empty<string>(); }
             catch (UnauthorizedAccessException) { return Enumerable.Empty<string>(); }
         }

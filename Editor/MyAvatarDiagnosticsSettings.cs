@@ -5,8 +5,9 @@ using UnityEngine.UIElements;
 namespace Orbiters.MyAvatar.Editor
 {
     /// <summary>
-    /// "My Avatar · Diagnostics" card of the Orbiters settings window: the opt-in for <see cref="MyAvatarIssueReporter"/>
-    /// and the lowest severity it sends, with what sharing sends (the Toolkit reporter's consent text).
+    /// "My Avatar · Diagnostics" card of the Orbiters settings window: the switch of <see cref="MyAvatarIssueReporter"/>
+    /// (on until turned off) and the lowest severity it sends on its own, with what sharing sends (the Toolkit reporter's
+    /// consent text).
     /// </summary>
     [InitializeOnLoad]
     internal static class MyAvatarDiagnosticsSettings

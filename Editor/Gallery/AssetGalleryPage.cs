@@ -224,6 +224,8 @@ namespace Orbiters.MyAvatar.Editor.Gallery
                 assets = new List<GalleryAsset>();
                 ShowMessage(string.IsNullOrEmpty(AuthenticationService.GetAuth()?.token)
                     ? "Sign in to Orbiters at the top of My Avatar to see what your account can add." : "The gallery could not be loaded: " + ex.Message);
+                if (!string.IsNullOrEmpty(AuthenticationService.GetAuth()?.token))
+                    MyAvatarIssueReporter.Reporter.Shown("Gallery: the gallery could not be loaded.", exception: ex);
             }
             Build();
         }

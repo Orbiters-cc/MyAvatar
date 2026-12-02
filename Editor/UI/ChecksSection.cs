@@ -29,6 +29,9 @@ namespace Orbiters.MyAvatar.Editor
             public List<AvatarIssue> Issues;
         }
 
+        // The check whose stop was sent to diagnostics.
+        private object reportedRun;
+
         private sealed class Run
         {
             public int Key;
@@ -126,7 +129,16 @@ namespace Orbiters.MyAvatar.Editor
             if (playing && !running) line.text = "Leave Play Mode to check: the check builds a copy of the avatar.";
             else if (run == null) line.text = "The editor pauses while the copy builds, as it does at upload. Its progress bar shows each step; Cancel there stops the check.";
             else if (running) line.text = Progress(run) + " Cancel on the progress bar stops it.";
-            else if (run.Error != null) { line.text = "The build stopped: " + run.Error; line.AddToClassList("warning"); }
+            else if (run.Error != null)
+            {
+                line.text = "The build stopped: " + run.Error; line.AddToClassList("warning");
+                // Shown, not always logged (another package's build step): sent once per check, not at each refresh.
+                if (!ReferenceEquals(reportedRun, run))
+                {
+                    reportedRun = run;
+                    MyAvatarIssueReporter.ShownOnAvatar("Checks", line.text, run.Root);
+                }
+            }
             else
             {
                 line.text = "Checked " + Ago(run.When) + (run.CounterpartName != null ? ", with “" + run.CounterpartName + "” (the same avatar on the other platform)" : "") +

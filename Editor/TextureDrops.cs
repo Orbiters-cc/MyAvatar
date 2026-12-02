@@ -34,6 +34,15 @@ namespace Orbiters.MyAvatar.Editor
             public int Applied;
             /// <summary>Null when nothing is left to ask Orbiters AI (or it may not be asked).</summary>
             public AiRequest Ai;
+            /// <summary>What the drop held and what of it was left out.</summary>
+            public TextureImport.TextureSet Set;
+
+            /// <summary>Dropped files placed, and those left to place by hand (dismissed ones aside), counted per file.</summary>
+            internal (int placed, int pending) Counts()
+            {
+                var files = (Entries ?? new List<TextureEntry>()).GroupBy(TextureMemory.Identity).ToList();
+                return (files.Count(g => g.Any(t => t.applied)), files.Count(g => !g.Any(t => t.applied) && !g.All(t => t.dismissed)));
+            }
         }
 
         /// <summary>
@@ -42,19 +51,22 @@ namespace Orbiters.MyAvatar.Editor
         /// drop's Undo step, which the textures join when nothing else was done while they were read. <paramref name="aiAllowed"/>:
         /// whether Orbiters AI may be asked about what stays unmatched (with the account's token), asked once matching is done.
         /// </summary>
+        /// <paramref name="listing"/>: the drop as already read (its census and routing read it), else it is read here.
         internal static async Task<Result> ImportAsync(MyAvatar avatar, string[] paths, Transform[] scope, UndoTail tail, Func<bool> aiAllowed,
-            Action<float, string> progress, CancellationToken cancellation)
+            Action<float, string> progress, CancellationToken cancellation, TextureImport.Listing listing = null)
         {
             progress(.04f, "Finding textures…");
             var physical = TextureImport.Physical(paths);
-            var files = await Orbiters.Toolkit.Editor.DedicatedTask.Run(() => TextureImport.Expand(physical), cancellation);
-            cancellation.ThrowIfCancellationRequested();
             var scoped = scope?.Where(t => t).ToList() ?? new List<Transform>();
             var slots = TextureChanges.Scoped(TextureMatching.Slots(avatar), scoped);
             foreach (var slot in slots) slot.fillOnly = scoped.Count > 0;
-            if (slots.Count == 0) throw new InvalidOperationException("No editable texture slots were found below this avatar.");
+            if (slots.Count == 0) throw new DropRefused("no-slots", "No editable texture slots were found below this avatar.");
+            // Folders named after the avatar's parts hold its parts' textures, not variants of one set.
+            var namesPart = TextureMatching.NamesPart(slots);
+            var set = await Orbiters.Toolkit.Editor.DedicatedTask.Run(() => TextureImport.Select(listing ?? TextureImport.List(physical), namesPart), cancellation);
+            cancellation.ThrowIfCancellationRequested();
             string folder = "Assets/Orbiters/MyAvatar/" + Guid.NewGuid().ToString("N");
-            var entries = await TextureImport.ImportAsync(files, folder, progress, cancellation);
+            var entries = await TextureImport.ImportAsync(set.files.ToArray(), folder, progress, cancellation, set.folders.ToArray());
             cancellation.ThrowIfCancellationRequested();
             if (!avatar) return null;
             progress(.78f, "Matching " + entries.Count + " textures…");
@@ -66,7 +78,9 @@ namespace Orbiters.MyAvatar.Editor
             // Only unresolved textures are sent: measured on DeepSeek, adding resolved ones never produced a
             // useful correction and made fast (non-reasoning) answers less accurate.
             // A texture whose set already has a home that lacks the slot needs a shader change, not a guess elsewhere.
-            var unmatched = entries.Where(e => !e.material && !(e.reason ?? "").StartsWith(TextureMatching.MissingSlotReason, StringComparison.Ordinal)).ToList();
+            // At most as many as one request may carry: the rest stay listed to choose by hand.
+            var unmatched = entries.Where(e => !e.material && !(e.reason ?? "").StartsWith(TextureMatching.MissingSlotReason, StringComparison.Ordinal))
+                .Take(TextureAi.MaxTextures).ToList();
             // Slots filled by this drop's local matches are left out, so an answer cannot displace them. Effect renderers
             // (particles, trails) and secondary layers (detail, matcap, rim...) stay available in the manual slot menu only.
             var open = slots.Where(s => !s.secondary && s.rendererKind != "effect" && unmatched.Any(e => TextureMatching.Compatible(e.role, s) && TextureMatching.CanAutoAssign(e, s)) &&
@@ -92,7 +106,7 @@ namespace Orbiters.MyAvatar.Editor
             progress(1f, "Done");
             return new Result
             {
-                Entries = entries, Folder = folder, Applied = count,
+                Entries = entries, Folder = folder, Applied = count, Set = set,
                 Ai = ask ? new AiRequest { Token = token, Payload = payload, Entries = entries, Sent = unmatched, Slots = open, Folder = folder } : null,
             };
         }
@@ -124,6 +138,64 @@ namespace Orbiters.MyAvatar.Editor
             TextureChanges.Apply(avatar, avatar.textures, avatar.batchFolder);
             TextureMemory.Record(avatar, avatar.textures);
             TextureChanges.Dirty(avatar);
+        }
+    }
+
+    /// <summary>A drop refused with words for the drop field and a reason code for diagnostics (<see cref="DropLog.Reasons"/>).</summary>
+    internal sealed class DropRefused : InvalidOperationException
+    {
+        internal readonly string Reason;
+        internal DropRefused(string reason, string message) : base(message) { Reason = reason; }
+    }
+
+    /// <summary>
+    /// One drop's outcome, carried until the drop really ends (a chooser answered or dismissed, an accessory job resumed after
+    /// a reload, textures of an archive applied), then written once (<see cref="DropLog.Write"/>). Kept in an accessory job, so
+    /// it holds no name: the census as text (<see cref="TextureImport.Census.ToString"/>), counts and a reason code.
+    /// </summary>
+    [Serializable]
+    internal sealed class DropRecord
+    {
+        // JsonUtility writes a null record as an empty one: a record without its census is none, and is never written.
+        public string census, route = "textures", reason;
+        public int applied, unmatched, ignored;
+        public bool written;
+    }
+
+    /// <summary>
+    /// One event per drop for My Avatar's diagnostics: what was dropped as kinds and counts (folders, files per known extension,
+    /// depth, links skipped; never names or paths), the route it took, what came of it, and a reason code from a closed list.
+    /// </summary>
+    internal static class DropLog
+    {
+        /// <summary>Why a drop ended as it did. Anything else is sent as "other": free text could carry a name.</summary>
+        internal static readonly HashSet<string> Reasons = new HashSet<string>(StringComparer.Ordinal) {
+            "none", "cancelled", "error", "busy", "no-files", "only-links", "no-images", "only-unusable-images", "no-slots", "path-too-long",
+            "texture-import-failed", "nothing-to-put-on", "declined", "waiting-for-package", "choice-dismissed", "accessory-failed", "other" };
+
+        /// <summary>Each event as it is sent (tests read them).</summary>
+        internal static event Action<string> Written;
+
+        /// <summary>The reason code for an exception that ended a drop.</summary>
+        internal static string ReasonOf(Exception exception) =>
+            exception is DropRefused refused ? refused.Reason : exception is OperationCanceledException ? "cancelled" : exception is System.IO.PathTooLongException ? "path-too-long" : "error";
+
+        /// <summary>
+        /// Sends the drop's event once (a record already written is not sent again) and returns its line, null when not sent.
+        /// Route: "textures", "accessory", or "accessory, then textures" (an archive or package that held only textures).
+        /// Applied: textures placed, or items put on; unmatched: textures left to place by hand; ignored: files left out.
+        /// </summary>
+        internal static string Write(DropRecord record)
+        {
+            if (record == null || record.written || string.IsNullOrEmpty(record.census)) return null;
+            record.written = true;
+            string route = record.route == "textures" || record.route == "accessory" || record.route == "accessory, then textures" ? record.route : "other";
+            string reason = Reasons.Contains(record.reason ?? "none") ? record.reason ?? "none" : "other";
+            string line = $"[My Avatar] Drop: {record.census} · route: {route} · {record.applied} applied, {record.unmatched} unmatched, {record.ignored} ignored · reason: {reason}";
+            // An event of My Avatar's diagnostics: in the trail of later reports, and sent on its own while sharing is on.
+            MyAvatarIssueReporter.Reporter.Event(line);
+            Written?.Invoke(line);
+            return line;
         }
     }
 }

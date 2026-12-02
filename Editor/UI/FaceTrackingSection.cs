@@ -315,12 +315,7 @@ namespace Orbiters.MyAvatar.Editor
             actions.Add(select);
         }
 
-        private void SetNote(string text, bool warning)
-        {
-            note.text = text;
-            note.EnableInClassList("warning", warning);
-            note.style.display = string.IsNullOrEmpty(text) ? DisplayStyle.None : DisplayStyle.Flex;
-        }
+        private void SetNote(string text, bool warning) => AvatarSection.ShowNote(note, text, warning, "Face tracking", avatar);
 
         // ---- Quick settings ----
 

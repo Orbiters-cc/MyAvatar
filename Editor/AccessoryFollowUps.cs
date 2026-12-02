@@ -25,6 +25,8 @@ namespace Orbiters.MyAvatar.Editor
             public string candidate, staging;
             public List<AccessoryImport.Doc> docs;
             public List<string> images;
+            public DropRecord record;
+            public string textureNote;
             public bool hasPlan, parentGuessed;
             public AttachmentKind kind;
             public List<Link> matches = new List<Link>();
@@ -55,7 +57,7 @@ namespace Orbiters.MyAvatar.Editor
                 var plan = outcome.plan;
                 record.outcomes.Add(new State {
                     attachment = Id(outcome.attachment), candidate = outcome.candidate?.path, staging = outcome.staging,
-                    docs = outcome.docs, images = outcome.images, hasPlan = plan != null,
+                    docs = outcome.docs, images = outcome.images, record = outcome.record, textureNote = outcome.textureNote, hasPlan = plan != null,
                     kind = plan?.Kind ?? AttachmentKind.Empty, parentGuessed = plan?.ParentGuessed ?? false,
                     matches = plan?.Matches.Select(m => new Link { source = Id(m.Source), target = Id(m.Target) }).ToList() ?? new List<Link>(),
                     unresolved = plan?.Unmatched.Concat(plan.Ambiguous.Select(m => m.Source)).Where(b => b).Select(Id).Distinct().ToList() ?? new List<int>(),
@@ -85,6 +87,7 @@ namespace Orbiters.MyAvatar.Editor
                 }
                 var outcome = new AccessoryService.Outcome {
                     attachment = attachment, docs = state.docs, images = state.images, staging = state.staging, followUp = record.token,
+                    record = string.IsNullOrEmpty(state.record?.census) ? null : state.record, textureNote = state.textureNote,
                     candidate = string.IsNullOrEmpty(state.candidate) ? null : AccessoryCandidates.Choose(new[] { state.candidate }).best,
                 };
                 if (state.hasPlan && attachment)

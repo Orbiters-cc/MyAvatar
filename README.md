@@ -1,5 +1,29 @@
 # My Avatar
 
+## 0.10.3 — 2026-12-02
+
+- **Dropping a folder of textures works however the pack is laid out.** The drop field reads subfolders (6 levels, up
+  to 64 textures or 1 GB per drop), leaves out what is not a texture without failing, and also takes PSD, TIFF and BMP.
+  When a map comes in several sizes it uses the 2K one; when sibling folders hold the same files it uses one variant
+  and names the others; folders named after a map type (Albedo, Normal) or a part (Hair, Body) help place the files. A
+  ZIP or a Unity package holding only textures ends as a texture set too. Before, only the images directly inside the
+  folder were read, and a pack with subfolders applied nothing.
+- **The drop field says what happened**: how many textures were placed and on which materials, how many are left to
+  place by hand, what was left out and why, or what the folder holds when nothing in it can be used. A material that
+  cannot be edited (a locked shader whose original is not found) no longer fails the whole drop.
+- Links and junctions inside a dropped folder are not followed, and file names too long for Windows are shortened.
+
+- **My Avatar's diagnostics are sent until you turn them off** (they were opt-in, and no report ever came). The
+  inspector says so once, at the bottom of the page (Orbiters Toolkit's card: **What is sent?**, **Turn off**, **Got
+  it**); nothing is sent before that card has been shown, and a choice made earlier with **Share My Avatar
+  diagnostics** is kept. Reports now also carry My Avatar's latest log lines before them (at most 40, any level), the
+  versions of My Avatar, Unity, the operating system and the Orbiters, VRChat SDK, VRCFury, shader and avatar build packages in the
+  project, and the notes and failures the inspector shows without logging them (the drop field's and sections' notes,
+  the accessories' status, a gallery item's failure, a failed fit or check, the menu editor's status). My Avatar also
+  sends a short note when a gallery install or update, an accessory fit or an upload's optimization ends: counts,
+  outcome and time, with the gallery item's id, never file, item or avatar names. The masking is unchanged. Needs the
+  Orbiters Toolkit 0.5.9.
+
 ## 0.9.25 — 2026-11-03
 
 - **Needs Toolkit 0.4.17.** 0.9.24 asked for Toolkit 0.4.16, which was released at the same time without the OSC config

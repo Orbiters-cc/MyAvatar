@@ -23,7 +23,7 @@ namespace Orbiters.MyAvatar.Editor
 
         internal static readonly Texts Textures = new Texts
         {
-            Title = "Drop all your textures here !", Hint = "PNG, JPG or TGA · multiple files or a folder",
+            Title = "Drop all your textures here !", Hint = TextureImport.FormatNames + " · files or a folder (subfolders included)",
             Browse = "Choose folder…", Again = "Drop another set to replace it, or", AgainLink = "choose a folder",
             AiOn = "AI help is on.\nTextures My Avatar can’t place from their names are sent (names, sizes and colour stats, never the images) to Orbiters’ AI to find their slot.\nClick to turn it off.",
             AiOff = "AI help is off.\nTextures My Avatar can’t place from their names are left for you to choose.\nClick to let AI place them.",
@@ -38,7 +38,7 @@ namespace Orbiters.MyAvatar.Editor
         /// <summary>One field for everything: textures, and clothes and accessories when that feature is on.</summary>
         internal static readonly Texts Anything = new Texts
         {
-            Title = "Drop anything !", Hint = "Textures, clothes and accessories · Unity package, ZIP, prefab, FBX, images or a folder",
+            Title = "Drop anything !", Hint = "Textures, clothes and accessories · Unity package, ZIP, prefab, FBX, images (" + TextureImport.FormatNames + ") or a folder",
             Browse = "Choose file…", Again = "Drop something else, or", AgainLink = "choose a file",
             AiOn = "AI help is on.\nWhat My Avatar can’t decide on its own is sent to Orbiters’ AI: where a texture goes (its name, size and colour stats), " +
                    "which bone an accessory goes on (object, bone and component names, up to 12,000 characters of its readmes) and a short name for it. " +
@@ -48,7 +48,7 @@ namespace Orbiters.MyAvatar.Editor
             Pick = () =>
             {
                 string path = EditorUtility.OpenFilePanelWithFilters("Choose textures, clothes or accessories", "",
-                    new[] { "Textures, clothes and accessories", "png,jpg,jpeg,tga,unitypackage,zip,prefab,fbx", "All files", "*" });
+                    new[] { "Textures, clothes and accessories", "png,jpg,jpeg,tga,psd,tif,tiff,bmp,unitypackage,zip,prefab,fbx", "All files", "*" });
                 return string.IsNullOrEmpty(path) ? null : new[] { path };
             },
         };
@@ -56,7 +56,7 @@ namespace Orbiters.MyAvatar.Editor
         private static readonly Color Green = new Color(0f, .855f, .427f), Amber = new Color(1f, .69f, .13f), Dash = new Color(.48f, .48f, .48f);
         private readonly Action<string[]> dropped;
         private readonly VisualElement idle, working, done, fill, shimmer, statusDot, backgroundDot, actions;
-        private readonly Label progressLabel, statusLabel, backgroundLabel, idleMessage, queuedLabel;
+        private readonly Label progressLabel, statusLabel, detailLabel, backgroundLabel, idleMessage, queuedLabel;
         private State state = State.Idle;
         private VisualElement outgoing;
         private readonly Action<bool> aiToggled;
@@ -94,6 +94,7 @@ namespace Orbiters.MyAvatar.Editor
             var status = new VisualElement(); status.AddToClassList("drop-zone__status"); done.Add(status);
             statusDot = new VisualElement(); statusDot.AddToClassList("drop-zone__dot"); status.Add(statusDot);
             statusLabel = new Label(); statusLabel.AddToClassList("drop-zone__status-label"); status.Add(statusLabel);
+            detailLabel = new Label(); detailLabel.AddToClassList("drop-zone__detail"); done.Add(detailLabel);
             var background = new VisualElement(); background.AddToClassList("drop-zone__background"); done.Add(background);
             backgroundDot = new VisualElement(); backgroundDot.AddToClassList("drop-zone__dot"); background.Add(backgroundDot);
             backgroundLabel = new Label(); backgroundLabel.AddToClassList("drop-zone__background-label"); background.Add(backgroundLabel);
@@ -171,9 +172,12 @@ namespace Orbiters.MyAvatar.Editor
             }).StartingIn(180);
         }
 
-        internal void ShowDone(string status, bool warning)
+        // Detail: a quieter line under the status (what a drop left out and why); hidden when null.
+        internal void ShowDone(string status, bool warning, string detail = null)
         {
             statusLabel.text = status;
+            detailLabel.text = detail ?? "";
+            detailLabel.style.display = string.IsNullOrEmpty(detail) ? DisplayStyle.None : DisplayStyle.Flex;
             statusDot.style.backgroundColor = warning ? Amber : Green;
             Enter(State.Done, done);
         }

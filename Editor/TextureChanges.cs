@@ -100,10 +100,23 @@ namespace Orbiters.MyAvatar.Editor
             {
                 var created = new List<(Material copy, string path)>();
                 var paths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-                foreach (var group in applicable.Where(e => !reusable.Contains(e.material)).GroupBy(e => e.material))
+                foreach (var group in applicable.Where(e => !reusable.Contains(e.material)).GroupBy(e => e.material).ToList())
                 {
                     var copy = new Material(group.Key) { name = group.Key.name };
-                    foreach (var entry in group) Assign(copy, entry, folder);
+                    // A material that can't be edited (a locked shader whose original is missing) keeps its textures waiting,
+                    // saying why, and the other materials of the drop are still applied.
+                    try { foreach (var entry in group) Assign(copy, entry, folder); }
+                    catch (InvalidOperationException ex)
+                    {
+                        UnityEngine.Object.DestroyImmediate(copy);
+                        foreach (var entry in group)
+                        {
+                            entry.suggestedMaterialName = entry.material.name; entry.suggestedProperty = entry.property;
+                            entry.material = null; entry.property = null; entry.reason = ex.Message;
+                            applicable.Remove(entry); shownAlready.Remove(entry);
+                        }
+                        continue;
+                    }
                     string name = SafeName(copy.name), path = folder + "/Materials/" + name + ".mat";
                     for (int i = 1; File.Exists(path) || !paths.Add(path); i++) path = folder + "/Materials/" + name + " " + i + ".mat";
                     created.Add((copy, path)); replacements.Add(group.Key, copy);

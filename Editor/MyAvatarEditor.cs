@@ -23,6 +23,9 @@ namespace Orbiters.MyAvatar.Editor
         internal Func<Task> pendingAi;
         // Transient UI state: Unity would otherwise serialize these across script reloads (turning null strings into "").
         [NonSerialized] private string note, backgroundStatus;
+        // A refused drop: a short headline on the field, and why under it (what the drop holds instead).
+        private const string Refused = "No texture applied from this drop";
+        [NonSerialized] private string refusal;
         [NonSerialized] private bool noteWarning;
         [NonSerialized] internal int revision;
         [NonSerialized] private bool busy, aiConnected, aiEnabled, active, localAiChoice;
@@ -30,6 +33,9 @@ namespace Orbiters.MyAvatar.Editor
         [NonSerialized] private bool saved;
         // The drop field shows what the last drop was: textures (their status, Undo and Save) or an accessory.
         [NonSerialized] private bool accessoryDrop;
+        // What the last texture drop held and left out, and why in words (TextureImport.TextureSet.Summary), shown under
+        // its status line.
+        [NonSerialized] private string dropDetail;
         // A drop made while another is applied: it runs right after, never dropped silently.
         [NonSerialized] private string[] queuedDrop;
         private IVisualElementScheduledItem queuedPoll;
@@ -135,6 +141,8 @@ namespace Orbiters.MyAvatar.Editor
                 Zone = zone,
                 OwnsZone = () => accessoryDrop,
                 ClaimZone = () => { accessoryDrop = true; zone.SetActionsShown(false); },
+                ReleaseZone = () => accessoryDrop = false,
+                AddDetail = text => dropDetail = string.Join(" ", new[] { dropDetail, text }.Where(t => !string.IsNullOrEmpty(t))),
             });
             content.Add(accessories);
             content.Add(new ThumbnailSection(avatar, photoshoot));
@@ -155,6 +163,10 @@ namespace Orbiters.MyAvatar.Editor
             if (EditorApplication.isPlayingOrWillChangePlaymode || EditorUtility.IsPersistent(avatar))
             { content.SetEnabled(false); root.Add(new OrbitersNoticeElement("Use My Avatar on a scene avatar outside Play Mode.", HelpBoxMessageType.Info)); }
             content.AddToClassList("myavatar-page");
+            // Says once, at the bottom of the page (under the gallery too), that My Avatar's diagnostics are sent; it hides
+            // itself once answered.
+            var diagnostics = new Orbiters.Toolkit.Editor.DiagnosticsNotice(MyAvatarIssueReporter.Reporter, "in Settings (below), under My Avatar · Diagnostics");
+            diagnostics.AddToClassList("myavatar-diagnostics"); root.Add(diagnostics);
             var credit = new Orbiters.Toolkit.Editor.SupportCredit(); credit.AddToClassList("myavatar-credit"); root.Add(credit);
             var toolbar = new IMGUIContainer(DrawToolbar); toolbar.AddToClassList("myavatar-toolbar"); root.Add(toolbar);
             if (AccessoriesSection.Enabled && content.enabledSelf && SessionState.GetBool(PageKey, false)) ShowPage(GalleryPage(), instant: true);
@@ -256,34 +268,54 @@ namespace Orbiters.MyAvatar.Editor
             paths.Length == 1 ? "“" + System.IO.Path.GetFileName(paths[0].TrimEnd('/', '\\')) + "”" : paths.Length + " files";
 
         // One field for everything: a drop holding a package, archive, prefab or model is an accessory (its images go to it);
-        // anything else is a texture set.
+        // anything else is a texture set. An archive or package that holds only textures ends as a texture set too. Each
+        // drop's outcome is logged in one line (DropLog).
         private async Task DropAnything(string[] paths)
         {
-            string root = AccessoryImport.ProjectRoot;
-            if (AccessoriesSection.Enabled && await Orbiters.Toolkit.Editor.DedicatedTask.Run(() => AccessoryImport.HoldsAccessory(paths, root)))
+            // One reading of the drop serves its census, its route and its textures.
+            var physical = TextureImport.Physical(paths);
+            var listing = await Orbiters.Toolkit.Editor.DedicatedTask.Run(() => TextureImport.List(physical));
+            var record = new DropRecord { census = listing.census.ToString() };
+            if (AccessoriesSection.Enabled && AccessoryImport.HoldsAccessory(listing))
             {
+                // Its outcome is written where the drop ends: AccessoryService, a choice it waits on, or its textures
+                // (AccessoriesSection.FollowUp, which gives the field back to them).
+                record.route = "accessory";
                 accessoryDrop = true;
                 zone.SetActionsShown(false);
-                await accessories.Drop(paths);
+                await accessories.Drop(paths, record);
+                // Textures that failed after the accessory route gave the field back: what went wrong is its status.
+                if (!accessoryDrop && !string.IsNullOrEmpty(avatar.accessoryStatus)) { note = avatar.accessoryStatus; noteWarning = avatar.accessoryWarning; }
                 return;
             }
             accessoryDrop = false;
-            await Import(paths);
+            try
+            {
+                var result = await Import(paths, listing: listing);
+                var (placed, pending) = result?.Counts() ?? (0, 0);
+                record.applied = placed; record.unmatched = pending; record.ignored = result?.Set?.Ignored ?? 0;
+                record.reason = result == null ? "cancelled" : "none";
+            }
+            catch (Exception ex) { record.reason = DropLog.ReasonOf(ex); record.ignored = listing.census.files; throw; }
+            finally { DropLog.Write(record); }
         }
 
         // The drop itself is TextureDrops' (no UI): this shows its progress, then offers its AI follow-up. Scope: only the
         // materials of these objects (the accessories an accessory drop just added). Tail: the drop's Undo step, which the
-        // textures join when nothing else was done while they were read.
-        private async Task Import(string[] paths, Transform[] scope = null, UndoTail tail = null)
+        // textures join when nothing else was done while they were read. Listing: the drop as already read. Returns what this
+        // drop did (null when the avatar went away), never the state of an earlier one.
+        private async Task<TextureDrops.Result> Import(string[] paths, Transform[] scope = null, UndoTail tail = null, TextureImport.Listing listing = null)
         {
             var cancellation = operation.Token;
             int started = revision;
-            note = null; results.Clear();
-            var drop = await TextureDrops.ImportAsync(avatar, paths, scope, tail, () => aiEnabled, (value, text) => { if (active) zone.ShowProgress(value, text); }, cancellation);
-            if (drop == null) return;
+            note = null; results.Clear(); dropDetail = null;
+            var drop = await TextureDrops.ImportAsync(avatar, paths, scope, tail, () => aiEnabled, (value, text) => { if (active) zone.ShowProgress(value, text); }, cancellation, listing);
+            if (drop == null) return null;
+            dropDetail = drop.Set?.Summary();
             var ai = drop.Ai;
             await FinishImportAsync(ai != null ? () => ResolveAsync(ai.Token, ai.Payload, ai.Entries, ai.Sent, ai.Slots, ai.Folder) : (Func<Task>)null,
                 cancellation, started);
+            return drop;
         }
 
         internal async Task FinishImportAsync(Func<Task> next, CancellationToken cancellation, int started)
@@ -349,7 +381,11 @@ namespace Orbiters.MyAvatar.Editor
             PauseButtons();
             try { await work(); }
             catch (OperationCanceledException) { note = "Cancelled."; noteWarning = false; }
-            catch (Exception ex) { note = ex.Message; noteWarning = true; }
+            // A drop refused for what it holds is no failure of the inspector: the field says why, and DropLog has its event.
+            catch (DropRefused ex) { note = Refused; refusal = ex.Message; noteWarning = true; }
+            // Shown on the drop field, not logged: sent as the exception it is, its type and stack trace without its message
+            // (which may name the person's files or objects).
+            catch (Exception ex) { note = ex.Message; noteWarning = true; MyAvatarIssueReporter.Reporter.Shown("The inspector's work stopped with an exception.", exception: ex); }
             finally
             {
                 hold.Dispose(); busy = false; operation?.Dispose(); operation = null;
@@ -376,15 +412,26 @@ namespace Orbiters.MyAvatar.Editor
             paused.Clear();
         }
 
-        // One line that summarises the current set: counts per dropped file, not per material it was applied to.
-        private string StatusText()
+        // The current set's files placed and those still waiting for a slot: counted per dropped file, not per material it
+        // was applied to. Files the user dismissed are left out: they were never meant for this avatar.
+        private (int placed, int pending) Counts()
         {
             var files = avatar.textures.GroupBy(TextureMemory.Identity).ToList();
-            // Files the user dismissed are left out: they were never meant for this avatar.
-            int applied = files.Count(g => g.Any(t => t.applied)), pending = files.Count(g => !g.Any(t => t.applied) && !g.All(t => t.dismissed));
+            return (files.Count(g => g.Any(t => t.applied)), files.Count(g => !g.Any(t => t.applied) && !g.All(t => t.dismissed)));
+        }
+
+        // One line that says what the current set did, and where to finish by hand.
+        private string StatusText()
+        {
             if (avatar.canRedo) return "Undone · original materials restored";
-            if (pending == 0) return applied == 0 ? "No texture applied" : $"{applied} texture{(applied == 1 ? "" : "s")} applied";
-            return $"{applied} applied · {pending} need{(pending == 1 ? "s" : "")} a slot";
+            var (placed, pending) = Counts();
+            var materials = avatar.textures.Where(t => t.applied && t.material).Select(t => t.material.name).Distinct().ToList();
+            string on = materials.Count == 0 ? "" : materials.Count <= 3 ? " on " + TextureImport.Join(materials) : $" on {materials.Count} materials";
+            string done = $"{placed} texture{(placed == 1 ? "" : "s")} placed{on}";
+            if (pending == 0) return placed == 0 ? "No texture placed" : done;
+            string choose = pending == 1 ? "choose its slot below" : "choose a slot for each below";
+            if (placed == 0) return (pending == 1 ? "This texture could not be placed from its name" : $"None of the {pending} textures could be placed from their names") + ": " + choose;
+            return $"{done} · {pending} could not be placed: {choose}";
         }
 
         private void RefreshResults()
@@ -397,12 +444,13 @@ namespace Orbiters.MyAvatar.Editor
             // The field shows the accessory drop; the texture set's results stay listed below it.
             bool showZone = !accessoryDrop;
             if (!showZone) zone.SetActionsShown(false);
-            if (avatar.textures.Count == 0) { if (showZone) zone.ShowIdle(string.IsNullOrEmpty(note) ? null : note, noteWarning); return; }
+            if (avatar.textures.Count == 0) { if (showZone) zone.ShowIdle(string.IsNullOrEmpty(note) ? null : note == Refused ? refusal : note, noteWarning); return; }
             bool pending = !avatar.canRedo && avatar.textures.GroupBy(TextureMemory.Identity).Any(g => !g.Any(t => t.applied) && !g.All(t => t.dismissed));
             bool hasNote = !string.IsNullOrEmpty(note);
             if (showZone)
             {
-                zone.ShowDone(hasNote ? note : StatusText(), hasNote ? noteWarning : pending);
+                zone.ShowDone(hasNote ? note : StatusText(), hasNote ? noteWarning : pending,
+                    hasNote ? (note == Refused ? refusal : null) : avatar.canRedo ? null : dropDetail);
                 zone.SetActionsShown(!saved);
                 zone.SetBackground(backgroundStatus);
             }
@@ -448,7 +496,10 @@ namespace Orbiters.MyAvatar.Editor
             catch (Exception)
             {
                 if (active && choice == TextureAi.Preferences.Revision && token == AuthenticationService.GetAuth()?.token)
+                {
                     SetNote("AI is paused locally. Could not save the account setting; check your connection and try again.", true);
+                    MyAvatarIssueReporter.Reporter.Shown("The AI setting could not be saved to the account.");
+                }
             }
         }
 

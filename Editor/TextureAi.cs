@@ -17,6 +17,8 @@ namespace Orbiters.MyAvatar.Editor
 
         // The most slots one request may carry (the server's limit).
         internal const int MaxSlots = 512;
+        // The most textures one request may carry (the server's limit).
+        internal const int MaxTextures = 48;
 
         // The open slots worth asking about, at most MaxSlots: those of the materials this drop matched or points at first,
         // then the commonly used maps (main, normal, emission, metallic and smoothness, occlusion, masks...), visible ones

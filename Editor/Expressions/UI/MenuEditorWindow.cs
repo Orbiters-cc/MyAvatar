@@ -1562,7 +1562,12 @@ namespace Orbiters.MyAvatar.Editor.Expressions
                     SetStatus(summary + ". Saving the scene…", false);
                     WriteToDisk(summary, outcome.Touched);
                 }
-                else SetStatus(outcome.Message, true);
+                else
+                {
+                    SetStatus(outcome.Message, true);
+                    // The menu's own words name its items: diagnostics get the failure without them.
+                    MyAvatarIssueReporter.Reporter.Shown("Menu editor: the menu could not be saved.");
+                }
             }
             finally
             {
@@ -1594,6 +1599,7 @@ namespace Orbiters.MyAvatar.Editor.Expressions
             catch (Exception ex)
             {
                 SetStatus(summary + " in the editor, but not on disk: " + ex.Message, true);
+                MyAvatarIssueReporter.Reporter.Shown("Menu editor: the menu was saved in the editor but not on disk.", exception: ex);
             }
         }
 
