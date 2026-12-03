@@ -1,5 +1,9 @@
 # My Avatar
 
+## 0.10.6 — 2026-12-03
+
+- **Edit thumbnail: Save, Cancel, Browse.** Save takes the thumbnail as shown, applies it, keeps the arrangement and closes. Cancel changes nothing (and asks once whether to keep a changed arrangement). The photoshoot reopens where it was left, also after a restart or in a copy of the project (needs Toolkit 0.5.12).
+
 ## 0.10.5 — 2026-12-03
 
 - **VRChat menu: delete several items at once.** With items ticked, "Delete" under "Create folder (submenu)" leaves
