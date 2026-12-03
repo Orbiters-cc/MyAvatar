@@ -317,6 +317,53 @@ namespace Orbiters.MyAvatar.Editor.Tests
     }
 
     /// <summary>
+    /// A window never shown on a display nor focused, holding UI under test with a real panel: pointer and key events, and
+    /// its scheduled actions run on request.
+    /// </summary>
+    internal sealed class TestPanel : IDisposable
+    {
+        private const BindingFlags Members = BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public;
+        public readonly EditorWindow Window;
+
+        public TestPanel(UnityEngine.UIElements.VisualElement content, float width = 430, float height = 1600)
+        {
+            Window = ScriptableObject.CreateInstance<EditorWindow>();
+            Window.position = new Rect(-32000, -32000, width, height);
+            var showMode = typeof(EditorWindow).Assembly.GetType("UnityEditor.ShowMode");
+            typeof(EditorWindow).GetMethod("ShowPopupWithMode", Members, null, new[] { showMode, typeof(bool) }, null)
+                .Invoke(Window, new[] { Enum.Parse(showMode, "PopupMenu"), (object)false });
+            Window.rootVisualElement.Add(content);
+            Layout();
+        }
+
+        public void Layout() => typeof(EditorWindow).GetMethod("RepaintImmediately", Members).Invoke(Window, null);
+
+        /// <summary>Time passes for the panel's scheduled actions.</summary>
+        public void Wait(int milliseconds)
+        {
+            System.Threading.Thread.Sleep(milliseconds);
+            var panel = Window.rootVisualElement.panel;
+            var scheduler = panel.GetType().GetProperty("scheduler", Members).GetValue(panel, null);
+            scheduler.GetType().GetMethod("UpdateScheduledEvents", Members).Invoke(scheduler, null);
+        }
+
+        /// <summary>A left press on the element's middle, as the pointer sends it.</summary>
+        public void Press(UnityEngine.UIElements.VisualElement element)
+        {
+            var e = new Event { type = EventType.MouseDown, mousePosition = element.worldBound.center, button = 0, clickCount = 1 };
+            using (var evt = UnityEngine.UIElements.PointerDownEvent.GetPooled(e)) Window.rootVisualElement.panel.visualTree.SendEvent(evt);
+        }
+
+        /// <summary>Return pressed on the element (keyboard).</summary>
+        public static void Enter(UnityEngine.UIElements.VisualElement element)
+        {
+            using (var evt = UnityEngine.UIElements.KeyDownEvent.GetPooled('\n', KeyCode.Return, EventModifiers.None)) { evt.target = element; element.SendEvent(evt); }
+        }
+
+        public void Dispose() { if (Window != null) Window.Close(); }
+    }
+
+    /// <summary>
     /// What a test makes under Assets/: its own folders, and the avatar's folder of My Avatar's menu copies. They go again
     /// at the end, and so do My Avatar's folders the test made (Assets/Orbiters/MyAvatar, the menu copies and icons) when
     /// nothing else is left in them.

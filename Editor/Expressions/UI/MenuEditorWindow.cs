@@ -17,8 +17,8 @@ namespace Orbiters.MyAvatar.Editor.Expressions
     /// The avatar's VRChat menu, shown as VRChat will show it once built (Modular Avatar and VRCFury included), in the Quick
     /// Menu and the Action Menu side by side, and edited in place in either. Items can be left out of the upload (one by one
     /// with their red cross, or the whole default menu): they wait under the Action Menu, a click puts them back. Every
-    /// change is a Unity Undo step; nothing is written until Save, which is one Undo step too and then saves the avatar's
-    /// scene and assets.
+    /// change is a Unity Undo step; nothing is written until Save and close, which is one Undo step too, saves the avatar's
+    /// scene and assets, and closes the editor once they are saved (Cancel closes it and forgets the changes).
     /// </summary>
     internal sealed class MenuEditorWindow : EditorWindow, IMenuEditor
     {
@@ -49,6 +49,17 @@ namespace Orbiters.MyAvatar.Editor.Expressions
         [NonSerialized] private IVisualElementScheduledItem pending;
         [NonSerialized] private string status;
         [NonSerialized] private bool statusWarning, saving;
+        // The scene and assets going to disk after the last save, until they are.
+        [NonSerialized] private System.Threading.Tasks.Task<bool> writing;
+        // A save that reached the avatar but not the disk (the scene never saved, or writing it failed): what Save and close
+        // writes again. Kept apart from the edits, which the save already applied.
+        [NonSerialized] private string unwrittenSummary;
+        [NonSerialized] private List<string> unwrittenTouched;
+        // While a save goes to disk the menu can't be edited: a change then would be closed away unsaved.
+        [NonSerialized] private bool holding;
+
+        /// <summary>Writes the avatar's scene and assets to disk (with Mixer Git, a checkpoint too). Tests write without one.</summary>
+        internal static Func<UnityEngine.SceneManagement.Scene, MyAvatar, string, IEnumerable<string>, System.Threading.Tasks.Task<string>> DiskWriter = TextureChanges.SaveAsync;
         // What the menu was built from (files), whether menu changes now run after the saved ones, the Changed count raised.
         [NonSerialized] private string builtAssets;
         [NonSerialized] private bool outrun;
@@ -62,7 +73,7 @@ namespace Orbiters.MyAvatar.Editor.Expressions
         [NonSerialized] private IReadOnlyList<string> menuTools = Array.Empty<string>();
         [NonSerialized] private bool realMode, shownReal;
 
-        private VisualElement stage, quickHolder, radialHolder, crumbs, side, history, deleted, defaultMenu;
+        private VisualElement body, stage, quickHolder, radialHolder, crumbs, side, history, deleted, defaultMenu;
         private QuickMenuView quick;
         private RadialMenuView radial;
         private Label subtitle, hint, statusText;
@@ -145,10 +156,14 @@ namespace Orbiters.MyAvatar.Editor.Expressions
             Changed?.Invoke();
         }
 
-        // Closing with changes, Save: the window closes only once they are saved (a refused save stays open, saying why).
+        // Closing with changes, Save: as Save and close, the window closes only once they are saved and on disk (a refused
+        // save, or one that didn't reach the disk, stays open saying why).
         public override void SaveChanges()
         {
-            if (Save()) base.SaveChanges();
+            if (holding) return;
+            var done = SaveAll();
+            if (!done.IsCompleted) { CloseWhenWritten(done); return; }
+            if (done.Result) base.SaveChanges();
         }
 
         public override void DiscardChanges()
@@ -233,7 +248,7 @@ namespace Orbiters.MyAvatar.Editor.Expressions
 
             crumbs = new VisualElement(); crumbs.AddToClassList("me-crumbs"); ui.Add(crumbs);
 
-            var body = new VisualElement(); body.AddToClassList("me-body"); ui.Add(body);
+            body = new VisualElement(); body.AddToClassList("me-body"); ui.Add(body);
             stage = new VisualElement(); stage.AddToClassList("me-stage"); body.Add(stage);
             var backdrop = new StageBackdrop(); backdrop.AddToClassList("me-stage__backdrop"); stage.Add(backdrop);
             // The Quick Menu and the Action Menu side by side, on the same page: an edit in one shows in the other at once.
@@ -262,17 +277,19 @@ namespace Orbiters.MyAvatar.Editor.Expressions
             statusText = new Label(); statusText.AddToClassList("me-status__text"); statusRow.Add(statusText);
             var actions = new VisualElement(); actions.AddToClassList("me-actions"); footer.Add(actions);
             cancel = MyAvatarEditor.Button("Cancel", null); cancel.AddToClassList("me-cancel");
-            cancel.tooltip = "Forget the changes and close.";
             ButtonInteraction.RegisterImmediateClick(cancel, CancelEdits);
             actions.Add(cancel);
-            save = MyAvatarEditor.Button("Save", null); save.AddToClassList("me-save");
-            save.tooltip = "Write the changes into the avatar's menu (one Undo step), then save its scene and assets" +
-                           (TextureChanges.Commits ? " and record a “menu change” checkpoint in Mixer Git, like My Avatar's texture Save. Nothing is pushed." : ".");
+            save = MyAvatarEditor.Button("Save and close", null); save.AddToClassList("me-save");
+            save.tooltip = "Write the changes into the avatar's menu (one Undo step), save its scene and assets" +
+                           (TextureChanges.Commits ? ", record a “menu change” checkpoint in Mixer Git like My Avatar's texture Save (nothing is pushed)," : "") +
+                           " then close the editor. If they can't be saved, it stays open and says why.";
             ButtonInteraction.RegisterImmediateClick(save, () =>
             {
-                // The press shows at once; the save runs on the next frame.
+                // The press shows at once (the menu waits); the save runs on the next frame. A second press finds it held.
+                if (holding) return;
+                Hold(true);
                 save.text = "Saving…"; save.SetEnabled(false); saving = true;
-                rootVisualElement.schedule.Execute(() => Save());
+                rootVisualElement.schedule.Execute(() => CloseWhenWritten(SaveAll()));
             });
             actions.Add(save);
 
@@ -314,6 +331,8 @@ namespace Orbiters.MyAvatar.Editor.Expressions
 
         private void OnKey(KeyDownEvent evt)
         {
+            // While a save goes to disk nothing changes the menu.
+            if (holding) { evt.StopPropagation(); evt.PreventDefault(); return; }
             // Typing in a field (a name, a number) keeps its keys: Backspace deletes, Ctrl+Z takes the typing back.
             if (InTextField(evt.target as VisualElement)) return;
             bool ctrl = evt.actionKey || evt.ctrlKey;
@@ -342,6 +361,10 @@ namespace Orbiters.MyAvatar.Editor.Expressions
         internal IReadOnlyList<string> Path => path;
         internal string SideTitle => side?.Q<Label>(className: "me-card__title")?.text;
         internal Button SideFolderButton => side?.Q<Button>(className: "me-make-folder");
+        internal Button SideDeleteButton => side?.Q<Button>(className: "me-delete-selected");
+        internal Button SaveButton => save;
+        internal Button CancelButton => cancel;
+        internal string StatusLine => statusText?.text;
 
         /// <summary>Forgets the changes and closes, without asking (tests).</summary>
         internal void CloseWithoutSaving() => CancelEdits();
@@ -426,7 +449,7 @@ namespace Orbiters.MyAvatar.Editor.Expressions
                 Offsets(paged);
                 shownRevision = state.revision;
             }
-            hasUnsavedChanges = state.edits.Count > 0;
+            hasUnsavedChanges = state.edits.Count > 0 || unwrittenSummary != null;
             var page = Current(out string title);
             // Ticks of items no longer shown go.
             if (ticked.RemoveAll(id => page == null || page.Items.All(n => n.Id != id)) > 0) shownSignature = null;
@@ -833,6 +856,23 @@ namespace Orbiters.MyAvatar.Editor.Expressions
             state.Add(new MenuEdit { kind = MenuEditKind.Delete, id = node.Id }, "Leave out “" + Plain(node.Name) + "”");
             ticked.Remove(node.Id);
             if (selected == node.Id) selected = null;
+            restoring = null;
+            shownSignature = null;
+            Refresh();
+        }
+
+        /// <summary>
+        /// Leaves the ticked items out of the upload together, each as its red cross would (a folder with everything in it):
+        /// one Undo step, and nothing is ticked afterwards.
+        /// </summary>
+        public void Delete(IList<MenuNode> nodes)
+        {
+            var list = nodes?.Where(CanDelete).GroupBy(n => n.Id).Select(g => g.First()).ToList();
+            if (list == null || list.Count == 0 || draft == null) return;
+            if (list.Count == 1) { ticked.Clear(); Delete(list[0]); return; }
+            state.Add(list.Select(n => new MenuEdit { kind = MenuEditKind.Delete, id = n.Id }), "Leave out " + list.Count + " items");
+            ticked.Clear();
+            if (list.Any(n => n.Id == selected)) selected = null;
             restoring = null;
             shownSignature = null;
             Refresh();
@@ -1344,7 +1384,7 @@ namespace Orbiters.MyAvatar.Editor.Expressions
         // asks to save them), the rest catches up at the next build.
         private void Edited()
         {
-            hasUnsavedChanges = state.edits.Count > 0;
+            hasUnsavedChanges = state.edits.Count > 0 || unwrittenSummary != null;
             ShowStatus();
         }
 
@@ -1373,6 +1413,8 @@ namespace Orbiters.MyAvatar.Editor.Expressions
             if (nodes.Count > 10) { var more = new Label("and " + (nodes.Count - 10) + " more"); more.AddToClassList("me-selection__item"); list.Add(more); }
             var movable = nodes.Where(n => Movable(n, out _)).ToList();
             if (movable.Count > 0) card.Add(FolderButton(movable));
+            var removable = nodes.Where(CanDelete).ToList();
+            if (removable.Count > 0) card.Add(DeleteButton(removable, nodes.Count));
             var actions = new VisualElement(); actions.AddToClassList("me-icon-actions"); actions.style.marginTop = 8; card.Add(actions);
             actions.Add(Link("Clear selection", "Untick every item.", () =>
             {
@@ -1394,6 +1436,19 @@ namespace Orbiters.MyAvatar.Editor.Expressions
                 string id = CreateFolder(items);
                 if (id != null) quick.BeginRename(Node(id));
             });
+            return button;
+        }
+
+        // "Delete": the ticked items leave the upload together, as their red crosses would one by one (each waits under the
+        // Action Menu, a click puts it back).
+        private Button DeleteButton(List<MenuNode> items, int selectedCount)
+        {
+            var button = MyAvatarEditor.Button("Delete", null);
+            button.AddToClassList("me-delete-selected");
+            int kept = selectedCount - items.Count;
+            button.tooltip = "Leave the " + (items.Count == 1 ? "selected item" : items.Count + " selected items") + " out of the upload (with what only they switch), in one Undo step. " +
+                             "They wait under the Action Menu; a click puts one back." + (kept > 0 ? " " + kept + (kept == 1 ? " other selected item stays: it" : " other selected items stay: they") + " can't be left out here." : "");
+            ButtonInteraction.RegisterImmediateClick(button, () => Delete(items));
             return button;
         }
 
@@ -1525,15 +1580,19 @@ namespace Orbiters.MyAvatar.Editor.Expressions
             if (statusText == null) return;
             int count = state != null ? state.edits.Count : 0;
             string text = status;
+            bool unwritten = unwrittenSummary != null;
             if (text == null)
-                text = count == 0 ? "No changes. What you see is what VRChat will show." + Builders(built, " ", " builds this menu.", " build this menu.")
+                text = count == 0 && unwritten ? "Saved in the editor, not on disk yet: Save and close writes it again."
+                    : count == 0 ? "No changes. What you see is what VRChat will show." + Builders(built, " ", " builds this menu.", " build this menu.")
                     : count + (count == 1 ? " change" : " changes") + " not saved yet" + (draft != null && draft.Stale > 0 ? " (" + draft.Stale + " no longer apply)" : "") + ".";
             statusText.text = text;
             statusText.EnableInClassList("warning", statusWarning && status != null);
-            statusDot.EnableInClassList("me-status__dot--changes", count > 0 && !(statusWarning && status != null));
+            statusDot.EnableInClassList("me-status__dot--changes", (count > 0 || unwritten) && !(statusWarning && status != null));
             statusDot.EnableInClassList("me-status__dot--warning", statusWarning && status != null);
-            if (!saving) { save.text = "Save"; save.SetEnabled(count > 0 && root != null); }
-            cancel.text = count > 0 ? "Cancel" : "Close";
+            if (!saving) { save.text = "Save and close"; save.SetEnabled((count > 0 || unwritten) && root != null && !holding); }
+            cancel.tooltip = count > 0 ? "Close the editor and forget the changes not saved."
+                : unwritten ? "Close the editor. The saved changes stay on the avatar in the editor (Ctrl+Z takes them back), not on disk until the scene is saved."
+                : "Close the editor.";
             undoButton.EnableInClassList("me-round--off", false);
             redoButton.EnableInClassList("me-round--off", false);
             if (string.IsNullOrEmpty(hint.text)) hint.text = DefaultHint;
@@ -1545,7 +1604,13 @@ namespace Orbiters.MyAvatar.Editor.Expressions
             bool saved = false;
             try
             {
-                if (state == null || state.edits.Count == 0) return saved = true;
+                if (state == null) return saved = true;
+                if (state.edits.Count == 0)
+                {
+                    // Saved in the editor before but not on disk: written again.
+                    if (unwrittenSummary != null && root != null) writing = WriteToDisk(unwrittenSummary, unwrittenTouched);
+                    return saved = true;
+                }
                 if (root == null) { SetStatus("The avatar is no longer open: the changes can't be saved.", true); return false; }
                 var outcome = MenuSave.Save(root, state.edits, state, MenuSave.Removals.Of(draft));
                 saved = outcome.Saved;
@@ -1560,7 +1625,9 @@ namespace Orbiters.MyAvatar.Editor.Expressions
                     if (left > 0) parts.Add(left + (left == 1 ? " item" : " items") + " left out of the upload");
                     string summary = "Saved" + (parts.Count > 0 ? ": " + string.Join(", ", parts) : "");
                     SetStatus(summary + ". Saving the scene…", false);
-                    WriteToDisk(summary, outcome.Touched);
+                    unwrittenSummary = summary;
+                    unwrittenTouched = outcome.Touched.ToList();
+                    writing = WriteToDisk(summary, unwrittenTouched);
                 }
                 else
                 {
@@ -1580,8 +1647,9 @@ namespace Orbiters.MyAvatar.Editor.Expressions
         }
 
         // Like My Avatar's texture Save: the assets and the avatar's scene go to disk (with Mixer Git, a "menu change"
-        // checkpoint too). Ctrl+Z still undoes the save in the editor.
-        private async void WriteToDisk(string summary, IEnumerable<string> touched)
+        // checkpoint too). Ctrl+Z still undoes the save in the editor. Whether it is on disk now: a scene never saved isn't,
+        // and says so (the save waits for Save and close again).
+        private async System.Threading.Tasks.Task<bool> WriteToDisk(string summary, IEnumerable<string> touched)
         {
             const string undo = " Ctrl+Z puts the menu back as it was.";
             try
@@ -1589,18 +1657,58 @@ namespace Orbiters.MyAvatar.Editor.Expressions
                 var scene = root != null ? root.scene : default;
                 if (!scene.IsValid() || EditorSceneManager.IsPreviewScene(scene) || string.IsNullOrEmpty(scene.path))
                 {
-                    SetStatus(summary + ". Save the scene to keep it on disk." + undo, false);
-                    return;
+                    SetStatus(summary + " in the editor, but not on disk: this scene has never been saved. Save it (File > Save As), then click Save and close again." + undo, true);
+                    return false;
                 }
-                string note = await TextureChanges.SaveAsync(scene, owner, "menu change", touched);
+                string note = await DiskWriter(scene, owner, "menu change", touched);
                 string rest = (note.StartsWith("Saved", StringComparison.Ordinal) ? note.Substring(5) : note).Trim(' ', '.', '·');
+                unwrittenSummary = null; unwrittenTouched = null;
+                if (state != null) hasUnsavedChanges = state.edits.Count > 0;
                 SetStatus(summary + (rest.Length > 0 ? " · " + rest : "") + "." + undo, false);
+                return true;
             }
             catch (Exception ex)
             {
                 SetStatus(summary + " in the editor, but not on disk: " + ex.Message, true);
                 MyAvatarIssueReporter.Reporter.Shown("Menu editor: the menu was saved in the editor but not on disk.", exception: ex);
+                return false;
             }
+        }
+
+        // Saves in the editor, then on disk: whether both are done (at once, or once the disk answers).
+        private System.Threading.Tasks.Task<bool> SaveAll()
+        {
+            writing = null;
+            if (!Save()) return System.Threading.Tasks.Task.FromResult(false);
+            return writing ?? System.Threading.Tasks.Task.FromResult(true);
+        }
+
+        // "Save and close": the editor closes once the changes are saved, the scene and assets on disk too. A refused save,
+        // or one that didn't reach the disk, keeps it open saying why (the status line), Save and close ready to try again.
+        // While the disk is written the menu waits, and a change made meanwhile anyway (Undo from Unity's menu) keeps it open.
+        private async void CloseWhenWritten(System.Threading.Tasks.Task<bool> done)
+        {
+            int revision = state != null ? state.revision : 0;
+            bool ok = false;
+            try
+            {
+                if (!done.IsCompleted) { Hold(true); saving = true; save.text = "Saving…"; save.SetEnabled(false); }
+                ok = await done;
+            }
+            finally
+            {
+                if (this != null) { saving = false; Hold(false); ShowStatus(); }
+            }
+            if (!ok || this == null || state == null || state.revision != revision || state.edits.Count > 0 || unwrittenSummary != null) return;
+            hasUnsavedChanges = false;
+            Close();
+        }
+
+        // The menu, its breadcrumb and the toolbar wait (dimmed) while a save goes to disk.
+        private void Hold(bool on)
+        {
+            holding = on;
+            foreach (var part in new[] { body, crumbs, defaultMenu, history }) part?.SetEnabled(!on);
         }
 
         // The tools that build this menu in a sentence (", with everything VRCFury adds"), or nothing.

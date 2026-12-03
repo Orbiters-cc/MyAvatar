@@ -25,3 +25,8 @@
 .chk-notice .chk-issue { margin-top: 0; padding: 10px 12px; border-radius: 14px; background-color: #2e2b23; }
 .chk-notice__actions { flex-direction: row; flex-wrap: wrap; align-items: center; margin-top: 8px; }
 .mcb-button.ft-primary.chk-notice__primary { height: 28px; min-height: 28px; margin: 0 6px 0 0; padding: 0 14px; border-radius: 14px; font-size: 11px; }
+
+/* In the Orbiters settings window: the window's card is the frame, so the hero lies flat in it. */
+.chk.avatar-section { margin-top: 0; }
+.chk .ft-hero { margin: 0; padding: 2px 0 0 0; border-width: 0; border-radius: 0; background-color: rgba(0, 0, 0, 0); overflow: visible; }
+.chk-settings__empty { margin: 0 2px; padding: 0; color: #8f8f8f; font-size: 11px; white-space: normal; }

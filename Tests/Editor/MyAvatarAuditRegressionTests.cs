@@ -13,6 +13,7 @@ using UnityEditor.SceneManagement;
 using UnityEngine;
 using UnityEngine.SceneManagement;
 using UnityEngine.TestTools;
+using UnityEngine.UIElements;
 
 namespace Orbiters.MyAvatar.Editor.Tests
 {
@@ -59,6 +60,80 @@ namespace Orbiters.MyAvatar.Editor.Tests
             while (!task.IsCompleted && EditorApplication.timeSinceStartup < deadline) yield return null;
             Assert.That(task.IsCompleted, Is.True, "Task did not finish.");
             if (task.IsFaulted) throw task.Exception.GetBaseException();
+        }
+
+        // Checks moved to the Orbiters settings window: the main page has no Checks section, the settings window's
+        // "My Avatar · Checks" card shows them for the avatar whose My Avatar opened it, and says which one.
+        [Test]
+        public void ChecksLiveInTheSettingsWindowNotOnTheMainPage()
+        {
+            var page = editor.CreateInspectorGUI();
+            Assert.That(page.Q<ChecksSection>(), Is.Null, "no Checks section on the main page");
+            Assert.That(page.Q<VisualElement>(name: "checks-hero"), Is.Null);
+            Assert.That(page.Query<Label>(className: "section-title").ToList().Select(l => l.text), Has.No.Member("Checks"), "no Checks header left");
+
+            var build = ChecksCard();
+            Assert.That(build, Is.Not.Null, "a card of the settings window");
+
+            string kept = SessionState.GetString(ChecksSettings.TargetKey, "");
+            try
+            {
+                ChecksSettings.Target = avatar;
+                var card = build();
+                var checks = card.Q<ChecksSection>();
+                Assert.That(checks, Is.Not.Null, "the avatar's Checks");
+                Assert.That(card.Q<VisualElement>(name: "checks-hero"), Is.Not.Null);
+                StringAssert.Contains(owner.name, card.Q<Label>(className: "ft-hero__title").text, "it names the avatar it checks");
+                Assert.That(card.Query<Button>().ToList().Select(b => b.text), Has.Member("Check"));
+
+                ChecksSettings.Target = null;
+                var none = build();
+                Assert.That(none.Q<ChecksSection>(), Is.Null, "no avatar: nothing to check");
+                StringAssert.Contains("Settings", none.Q<Label>().text, "it says how to choose one");
+            }
+            finally
+            {
+                if (kept.Length > 0) SessionState.SetString(ChecksSettings.TargetKey, kept); else SessionState.EraseString(ChecksSettings.TargetKey);
+                typeof(ChecksSettings).GetField("target", BindingFlags.Static | BindingFlags.NonPublic).SetValue(null, null);
+            }
+        }
+
+        // The settings window's "My Avatar · Checks" card, as registered.
+        private static Func<VisualElement> ChecksCard()
+        {
+            var sections = (IEnumerable)typeof(Orbiters.Toolkit.Editor.OrbitersSettingsWindow).GetField("sections", BindingFlags.Static | BindingFlags.NonPublic).GetValue(null);
+            foreach (var entry in sections)
+                if ((string)entry.GetType().GetField("Item1").GetValue(entry) == ChecksSettings.Title) return (Func<VisualElement>)entry.GetType().GetField("Item2").GetValue(entry);
+            return null;
+        }
+
+        // The avatar of the shown card destroyed (its scene closed): the card lets go of it and says how to choose one.
+        [Test]
+        public void TheChecksCardLetsGoOfAnAvatarThatIsGone()
+        {
+            var other = new GameObject("Checked avatar");
+            SceneManager.MoveGameObjectToScene(other, scene);
+            var target = other.AddComponent<MyAvatar>();
+            string kept = SessionState.GetString(ChecksSettings.TargetKey, "");
+            try
+            {
+                ChecksSettings.Target = target;
+                var card = ChecksCard()();
+                using (var host = new TestPanel(card))
+                {
+                    Assert.That(card.Q<ChecksSection>(), Is.Not.Null);
+                    UnityEngine.Object.DestroyImmediate(other);
+                    host.Wait(600);
+                    Assert.That(card.Q<ChecksSection>(), Is.Null, "the card of an avatar that is gone goes");
+                    Assert.That(card.Q<Label>(className: "chk-settings__empty"), Is.Not.Null, "it says how to choose one");
+                }
+            }
+            finally
+            {
+                if (other) UnityEngine.Object.DestroyImmediate(other);
+                if (kept.Length > 0) SessionState.SetString(ChecksSettings.TargetKey, kept); else SessionState.EraseString(ChecksSettings.TargetKey);
+                typeof(ChecksSettings).GetField("target", BindingFlags.Static | BindingFlags.NonPublic).SetValue(null, null);
+            }
         }
 
         [Test]

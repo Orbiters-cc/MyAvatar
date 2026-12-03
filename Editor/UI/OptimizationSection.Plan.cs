@@ -17,10 +17,12 @@ namespace Orbiters.MyAvatar.Editor
     // "Reach a rank": a target rank, how far each category VRChat ranks is from it at upload (PC and Quest side by side when
     // the avatar has or plans a Quest version), what costs most in each, and the steps that close the gap, best first. All
     // from the estimate the card has already: nothing is measured for it. A setting's step applies at once; its savings
-    // show once the estimate of the new settings is in.
+    // show once the estimate of the new settings is in. Folded (as it starts), its header says where the rank goes and
+    // nothing else is worked out: no steps, no other platform's version looked for.
     internal sealed partial class OptimizationSection
     {
         private const string BothPlatformsPref = "Orbiters.MyAvatar.RankPlan.BothPlatforms";
+        private const string PlanOpenKey = "Orbiters.MyAvatar.RankPlan.Open";
         private const string TargetKey = "Orbiters.MyAvatar.RankPlan.Target.";
         private const int ShownCostliest = 8;
 
@@ -32,6 +34,16 @@ namespace Orbiters.MyAvatar.Editor
         private OptimizationEstimate.Result counterpartOf;
         private bool hasCounterpart;
         private IVisualElementScheduledItem planRetry;
+        // The estimate the plan shows, and the plan's header and body (built again with it).
+        private OptimizationEstimate.Result planResult;
+        private VisualElement planHead, planBody;
+
+        /// <summary>Whether "Reach a rank" is open: folded until opened, remembered like "What weighs most".</summary>
+        internal static bool PlanOpen
+        {
+            get => SessionState.GetBool(PlanOpenKey, false);
+            set => SessionState.SetBool(PlanOpenKey, value);
+        }
 
         private string TargetPref => TargetKey + avatar.GetInstanceID();
 
@@ -48,7 +60,7 @@ namespace Orbiters.MyAvatar.Editor
             if (result == null) return;
             if (result.Error != null || result.Now?.PcRank == null || result.Upload?.PcRank == null)
             {
-                if (shownPlan != null) { plan.Clear(); shownPlan = null; }
+                if (shownPlan != null) { plan.Clear(); planHead = planBody = null; shownPlan = null; }
                 return;
             }
             // The SDK loads its rank levels on the first editor frame after a reload.
@@ -58,38 +70,112 @@ namespace Orbiters.MyAvatar.Editor
                 planRetry = schedule.Execute(() => { shownPlan = null; Refresh(); }).StartingIn(500);
                 return;
             }
-            if (!ReferenceEquals(counterpartOf, result))
+            planResult = result;
+            string state = PlanState(result, PlanOpen, out var target, out bool quest, out bool both);
+            if (state == shownPlan) return;
+            shownPlan = state;
+            try { BuildPlan(result, target, quest, both, PlanOpen); }
+            catch (Exception ex)
+            {
+                plan.Clear();
+                planHead = planBody = null;
+                Debug.LogException(ex);
+            }
+        }
+
+        // What the plan shows, as one string (the same string, the same plan); the other platform's version is looked for
+        // only while it is open.
+        private string PlanState(OptimizationEstimate.Result result, bool open, out PerformanceRating target, out bool quest, out bool both)
+        {
+            if (open && !ReferenceEquals(counterpartOf, result))
             {
                 counterpartOf = result;
                 try { hasCounterpart = QuestParity.CounterpartOf(TextureOptimization.AvatarRoot(avatar)) != null; }
                 catch (Exception) { hasCounterpart = false; }
             }
-            bool quest = Quest, both = hasCounterpart || EditorPrefs.GetBool(BothPlatformsPref, false);
+            quest = Quest;
+            both = open && (hasCounterpart || EditorPrefs.GetBool(BothPlatformsPref, false));
             var primaryNow = result.Now.Rank(quest).Overall;
-            var target = ChosenTarget ?? RankPlan.DefaultTarget(primaryNow, result.Upload.Rank(quest).Overall);
-            string state = RuntimeHelpers.GetHashCode(result) + ":" + quest + ":" + both + ":" + target + ":" + openGap + ":" + Settings.level + ":" + (int)Settings.custom;
-            if (state == shownPlan) return;
-            shownPlan = state;
-            try { BuildPlan(result, target, quest, both); }
+            target = ChosenTarget ?? RankPlan.DefaultTarget(primaryNow, result.Upload.Rank(quest).Overall);
+            return RuntimeHelpers.GetHashCode(result) + ":" + quest + ":" + both + ":" + target + ":" + openGap + ":" + Settings.level + ":" + (int)Settings.custom + ":" + open;
+        }
+
+        /// <summary>Opens or folds "Reach a rank" (remembered); the header stays, the body is made or dropped.</summary>
+        internal void SetPlanOpen(bool open)
+        {
+            PlanOpen = open;
+            openGap = null;
+            planHead?.EnableInClassList("opt-plan__head--open", open);
+            if (planResult == null || planHead == null || planBody == null) { shownPlan = null; return; }
+            try
+            {
+                using (OptimizationEstimate.KeysHeld())
+                {
+                    shownPlan = PlanState(planResult, open, out var target, out bool quest, out bool both);
+                    planBody.Clear();
+                    Display(planBody, open);
+                    if (open) BuildPlanBody(planBody, planResult, target, quest, both);
+                }
+            }
             catch (Exception ex)
             {
-                plan.Clear();
+                planBody.Clear();
                 Debug.LogException(ex);
             }
         }
 
-        private void BuildPlan(OptimizationEstimate.Result result, PerformanceRating target, bool quest, bool both)
+        private void BuildPlan(OptimizationEstimate.Result result, PerformanceRating target, bool quest, bool both, bool open)
         {
             plan.Clear();
             var card = new VisualElement(); card.AddToClassList("opt-panel"); card.AddToClassList("opt-plan"); plan.Add(card);
+            card.Add(planHead = PlanHead(result.Upload.Rank(quest), target, quest, open));
+            planBody = new VisualElement(); planBody.AddToClassList("opt-plan__body"); card.Add(planBody);
+            Display(planBody, open);
+            if (open) BuildPlanBody(planBody, result, target, quest, both);
+        }
 
+        // The header, folded or open: the title, and at a glance where the rank goes on the platform the project builds for
+        // (shown while folded). A button without its frame: it opens and folds on press (ButtonInteraction, Unity's click
+        // and the keyboard too); the chevron turns at once, the body follows on the next frame.
+        private VisualElement PlanHead(RankStats upload, PerformanceRating target, bool quest, bool open)
+        {
+            var head = new Button(); head.RemoveFromClassList(Button.ussClassName); head.AddToClassList("opt-plan__head");
+            head.EnableInClassList("opt-plan__head--open", open);
+            var chevron = new VectorIcon(IconGlyph.Chevron); chevron.AddToClassList("opt-plan__chevron"); head.Add(chevron);
+            var title = new Label("Reach a rank"); title.AddToClassList("opt-estimate__title"); title.AddToClassList("opt-plan__title"); head.Add(title);
+            var glance = new VisualElement(); glance.AddToClassList("opt-plan__glance"); head.Add(glance);
+            var platform = new Label(quest ? Mobile : "PC"); platform.AddToClassList("opt-plan__platform"); glance.Add(platform);
+            bool reached = RankPlan.For(null, upload, target, quest).Reached;
+            glance.Add(Chip(upload.Overall));
+            if (reached)
+            {
+                var done = new VectorIcon(IconGlyph.Check); done.AddToClassList("opt-plan__done"); glance.Add(done);
+            }
+            else
+            {
+                var arrow = new Label("→"); arrow.AddToClassList("opt-rank__arrow"); glance.Add(arrow);
+                var goal = Chip(target); goal.AddToClassList("opt-chip--target"); glance.Add(goal);
+            }
+            head.tooltip = (reached ? RankSteps.RankName(target) + " or better on " + (quest ? Mobile : "PC") + " at upload. "
+                               : RankSteps.RankName(upload.Overall) + " on " + (quest ? Mobile : "PC") + " at upload, planned for " + RankSteps.RankName(target) + ". ") +
+                           "Click to see what holds the rank back and the steps that bring it there.";
+            void Toggle()
+            {
+                bool now = !PlanOpen;
+                head.EnableInClassList("opt-plan__head--open", now);
+                schedule.Execute(() => SetPlanOpen(now));
+            }
+            ButtonInteraction.RegisterImmediateClick(head, Toggle);
+            return head;
+        }
+
+        private void BuildPlanBody(VisualElement card, OptimizationEstimate.Result result, PerformanceRating target, bool quest, bool both)
+        {
             // The platforms planned: PC then Quest, the one the project builds for always.
             var platforms = both ? new[] { false, true } : new[] { quest };
             var plans = platforms.Select(m => RankPlan.For(result.Now.Rank(m), result.Upload.Rank(m), target, m)).ToList();
-            var primary = plans.First(p => p.Mobile == quest);
 
-            var head = new VisualElement(); head.AddToClassList("opt-panel__head"); card.Add(head);
-            var title = new Label("Reach a rank"); title.AddToClassList("opt-estimate__title"); head.Add(title);
+            var head = new VisualElement(); head.AddToClassList("opt-plan__target-row"); card.Add(head);
             var picker = new SegmentedControl(RankPlan.Targets.Select(r => new SegmentedControl.Option(RankSteps.RankName(r), null,
                 "Plan for " + RankSteps.RankName(r) + ": what holds the avatar below it at upload, and what brings it there.")), index =>
             {

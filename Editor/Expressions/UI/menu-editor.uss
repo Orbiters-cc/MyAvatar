@@ -89,6 +89,10 @@
 .mcb-button.me-make-folder { height: 32px; min-height: 32px; margin: 12px 0 0 0; border-width: 0; border-radius: 10px; background-color: rgba(42, 166, 188, 0.18); color: #bfeaf2; font-size: 12px; -unity-font-style: bold; transition-property: background-color, scale; transition-duration: 0.12s, 0.18s; }
 .mcb-button.me-make-folder:hover { background-color: rgba(42, 166, 188, 0.28); }
 .mcb-button.me-make-folder.pressed { scale: 0.97 0.97; }
+/* Several ticked items left out together: the red of the item crosses and "Default menu removed", quieter than the folder. */
+.mcb-button.me-delete-selected { height: 30px; min-height: 30px; margin: 6px 0 0 0; border-width: 0; border-radius: 10px; background-color: rgba(229, 72, 77, 0.12); color: #ffb3b6; font-size: 12px; -unity-font-style: bold; transition-property: background-color, color, scale; transition-duration: 0.12s, 0.12s, 0.18s; }
+.mcb-button.me-delete-selected:hover { background-color: rgba(229, 72, 77, 0.24); color: #ffffff; }
+.mcb-button.me-delete-selected.pressed { scale: 0.97 0.97; }
 .me-selection { margin: 0 0 2px 0; }
 .me-selection__item { margin: 3px 0 0 0; padding: 0; font-size: 11px; color: #c8c8c8; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .me-saves { margin-top: 12px; padding-top: 10px; border-top-width: 1px; border-color: #2e2e2e; }

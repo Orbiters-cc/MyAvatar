@@ -5,6 +5,7 @@ using System.Reflection;
 using NUnit.Framework;
 using Orbiters.MyAvatar.Editor.Expressions;
 using UnityEditor;
+using UnityEditor.SceneManagement;
 using UnityEngine;
 using UnityEngine.UIElements;
 using Object = UnityEngine.Object;
@@ -290,6 +291,247 @@ namespace Orbiters.MyAvatar.Editor.Tests
                 driver.Up(driver.Center(edit.id));
                 Assert.AreEqual(1, driver.Window.Path.Count, "a click opens a folder");
             }
+        }
+
+        // "Delete" under the ticked items leaves them all out of the upload, as their red crosses would: one change, one Undo
+        // step, nothing ticked afterwards.
+        [Test]
+        public void TickedItemsAreLeftOutTogetherInOneUndoStep()
+        {
+            using (var fixture = new MenuFixture(vrcFury: false))
+            using (var driver = new Driver(fixture.Root))
+            {
+                string dance = Id(fixture.Root, "Dance"), wave = Id(fixture.Root, "<b>Wave</b>\n<size=20>hello");
+                foreach (var id in new[] { dance, wave })
+                {
+                    var box = driver.Tile(id).Q<VisualElement>(className: MenuCheck.Class);
+                    driver.Down(box.worldBound.center); driver.Up(box.worldBound.center); driver.Layout();
+                }
+                Assert.AreEqual("2 items selected", driver.Window.SideTitle);
+                var delete = driver.Window.SideDeleteButton;
+                Assert.NotNull(delete, "Delete under Create folder (submenu)");
+                Assert.AreEqual("Delete", delete.text);
+                var side = delete.parent;
+                Assert.Less(side.IndexOf(driver.Window.SideFolderButton), side.IndexOf(delete), "under the folder button");
+
+                driver.Down(delete.worldBound.center);
+                Assert.AreEqual(2, driver.Edits, "it answers on pointer down");
+                driver.Up(delete.worldBound.center);
+                driver.Layout();
+                CollectionAssert.AreEqual(new[] { MenuEditKind.Delete, MenuEditKind.Delete }, driver.Window.State.edits.Select(e => e.kind));
+                CollectionAssert.AreEquivalent(new[] { dance, wave }, driver.Window.State.edits.Select(e => e.id));
+                Assert.IsNull(driver.Window.Quick.TileOf(dance), "both leave the menu");
+                Assert.IsNull(driver.Window.Quick.TileOf(wave));
+                CollectionAssert.IsEmpty(driver.Window.Ticked, "nothing is ticked any more");
+                Assert.IsNull(driver.Window.SideDeleteButton);
+                var chips = driver.Window.rootVisualElement.Query<VisualElement>(className: "me-chip").ToList().Select(c => c.Q<Label>().text).ToList();
+                CollectionAssert.IsSupersetOf(chips, new[] { "Dance", "Wave hello" }, "both wait under the Action Menu");
+
+                Undo.PerformUndo();
+                typeof(MenuEditorWindow).GetMethod("Refresh", Members).Invoke(driver.Window, null);
+                driver.Layout();
+                Assert.AreEqual(0, driver.Edits, "one Undo puts both back");
+                Assert.NotNull(driver.Window.Quick.TileOf(dance));
+                Assert.NotNull(driver.Window.Quick.TileOf(wave));
+            }
+        }
+
+        // Cancel closes and forgets the changes: what the avatar's upload leaves out stays as it was saved.
+        [Test]
+        public void CancelClosesAndLeavesTheSavedMenuAsItWas()
+        {
+            using (var fixture = new MenuFixture(vrcFury: false))
+            {
+                var settings = fixture.Root.AddComponent<MyAvatar>();
+                using (var driver = new Driver(fixture.Root))
+                {
+                    var window = driver.Window;
+                    Assert.AreEqual("Cancel", window.CancelButton.text, "no changes yet");
+                    Assert.AreEqual("Save and close", window.SaveButton.text);
+                    var cross = driver.Tile(Id(fixture.Root, "Dance")).Q<VisualElement>(className: MenuDelete.Class);
+                    driver.Down(cross.worldBound.center); driver.Up(cross.worldBound.center); driver.Layout();
+                    Assert.AreEqual(1, driver.Edits);
+                    Assert.AreEqual("Cancel", window.CancelButton.text, "with changes too");
+
+                    Press(window, window.CancelButton);
+                    Assert.True(window == null, "the editor closes");
+                }
+                CollectionAssert.IsEmpty(settings.menuRemovals, "nothing was saved");
+                CollectionAssert.IsEmpty(MenuSave.SavedRemovals(fixture.Root, MenuBuild.Run(MenuInputs.Read(fixture.Root)), out _));
+            }
+        }
+
+        // A scene of the test's own, saved in a folder of its own under Assets/ (never the scenes open around it).
+        private sealed class TempScene : IDisposable
+        {
+            public readonly string Folder, Path;
+            public UnityEngine.SceneManagement.Scene Scene;
+
+            public TempScene(bool saved)
+            {
+                string name = "MenuSaveTest-" + Guid.NewGuid().ToString("N").Substring(0, 12);
+                AssetDatabase.CreateFolder("Assets", name);
+                Folder = "Assets/" + name;
+                Path = Folder + "/Avatar.unity";
+                Scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Additive);
+                if (saved) Assert.True(EditorSceneManager.SaveScene(Scene, Path));
+            }
+
+            public void Close() { if (Scene.IsValid() && Scene.isLoaded) EditorSceneManager.CloseScene(Scene, true); }
+
+            /// <summary>Opens the saved file again (the scene closed first) and reads it.</summary>
+            public T Reopen<T>(Func<GameObject, T> read)
+            {
+                Close();
+                Scene = EditorSceneManager.OpenScene(Path, OpenSceneMode.Additive);
+                return read(Scene.GetRootGameObjects().Single(o => o.name == "Menu Fixture"));
+            }
+
+            public void Dispose()
+            {
+                Close();
+                AssetDatabase.DeleteAsset(Folder);
+            }
+        }
+
+        // The scene to disk as the real writer saves it, without its Mixer Git checkpoint (it would commit in the project).
+        private static System.Threading.Tasks.Task<string> WriteScene(UnityEngine.SceneManagement.Scene scene)
+        {
+            AssetDatabase.SaveAssets();
+            if (!EditorSceneManager.SaveScene(scene)) throw new InvalidOperationException("The avatar scene could not be saved.");
+            return System.Threading.Tasks.Task.FromResult("Saved.");
+        }
+
+        private static void LeaveOut(Driver driver, string id)
+        {
+            var cross = driver.Tile(id).Q<VisualElement>(className: MenuDelete.Class);
+            driver.Down(cross.worldBound.center); driver.Up(cross.worldBound.center); driver.Layout();
+        }
+
+        // Save and close closes only once the changes are on disk: a scene never saved keeps the editor open saying so, a
+        // failed write too (and closing from the title bar the same way), each time with Save and close ready to try again.
+        // Once written, the scene file holds them.
+        [Test]
+        public void SaveAndCloseClosesOnlyOnceTheChangesAreOnDisk()
+        {
+            var writer = MenuEditorWindow.DiskWriter;
+            int writes = 0;
+            bool fail = false;
+            MenuEditorWindow.DiskWriter = (scene, avatar, checkpoint, touched) =>
+            {
+                writes++;
+                if (fail) throw new System.IO.IOException("the disk is full");
+                return WriteScene(scene);
+            };
+            using (var temp = new TempScene(saved: false))
+            {
+                try
+                {
+                    using (var fixture = new MenuFixture(vrcFury: false))
+                    {
+                        var settings = fixture.Root.AddComponent<MyAvatar>();
+                        UnityEngine.SceneManagement.SceneManager.MoveGameObjectToScene(fixture.Root, temp.Scene);
+                        string dance = Id(fixture.Root, "Dance"), wave = Id(fixture.Root, "<b>Wave</b>\n<size=20>hello");
+                        using (var driver = new Driver(fixture.Root))
+                        {
+                            var window = driver.Window;
+                            LeaveOut(driver, dance);
+                            Press(window, window.SaveButton);
+                            Assert.AreEqual("Saving…", window.SaveButton.text, "the press shows at once");
+                            driver.Wait(0);
+                            Assert.True(window != null, "a scene never saved: the editor stays open");
+                            Assert.AreEqual(0, writes, "nothing to write it to");
+                            StringAssert.Contains("never been saved", window.StatusLine);
+                            Assert.AreEqual(1, settings.menuRemovals.Count, "the menu is saved in the editor");
+                            Assert.True(window.SaveButton.enabledSelf, "Save and close can try again");
+                            Assert.True(window.hasUnsavedChanges, "closing still asks");
+
+                            // The scene gets a file; the next change fails to reach it, then reaches it.
+                            Assert.True(EditorSceneManager.SaveScene(temp.Scene, temp.Path));
+                            LeaveOut(driver, wave);
+                            fail = true;
+                            System.Threading.Thread.Sleep(40);
+                            Press(window, window.SaveButton);
+                            driver.Wait(0);
+                            Assert.True(window != null, "a failed write: the editor stays open");
+                            Assert.AreEqual(1, writes);
+                            StringAssert.Contains("the disk is full", window.StatusLine);
+                            Assert.AreEqual(0, driver.Edits, "applied in the editor");
+                            Assert.True(window.SaveButton.enabledSelf, "Save and close can try again");
+                            window.SaveChanges();
+                            Assert.True(window != null && window.hasUnsavedChanges, "closing from the title bar: the same outcome");
+                            Assert.AreEqual(2, writes, "it tried again");
+
+                            fail = false;
+                            // Past ButtonInteraction's double-press guard (25 ms).
+                            System.Threading.Thread.Sleep(40);
+                            Press(window, window.SaveButton);
+                            driver.Wait(0);
+                            Assert.AreEqual(3, writes);
+                            Assert.True(window == null, "written: the editor closes");
+                        }
+                    }
+                    int saved = temp.Reopen(root => root.GetComponent<MyAvatar>().menuRemovals.Count);
+                    Assert.AreEqual(2, saved, "the scene file holds both left-out items");
+                }
+                finally { MenuEditorWindow.DiskWriter = writer; }
+            }
+        }
+
+        // While the disk is written the menu waits (a second press saves nothing more), and a change made meanwhile anyway
+        // keeps the editor open with it.
+        [Test]
+        public void AChangeMadeWhileSavingKeepsTheEditorOpen()
+        {
+            var writer = MenuEditorWindow.DiskWriter;
+            var pending = new System.Threading.Tasks.TaskCompletionSource<string>();
+            int writes = 0;
+            MenuEditorWindow.DiskWriter = (scene, avatar, checkpoint, touched) => { writes++; return pending.Task; };
+            using (var temp = new TempScene(saved: true))
+            {
+                try
+                {
+                    using (var fixture = new MenuFixture(vrcFury: false))
+                    {
+                        fixture.Root.AddComponent<MyAvatar>();
+                        UnityEngine.SceneManagement.SceneManager.MoveGameObjectToScene(fixture.Root, temp.Scene);
+                        using (var driver = new Driver(fixture.Root))
+                        {
+                            var window = driver.Window;
+                            LeaveOut(driver, Id(fixture.Root, "Dance"));
+                            Press(window, window.SaveButton);
+                            System.Threading.Thread.Sleep(40);
+                            Press(window, window.SaveButton);
+                            driver.Wait(0);
+                            driver.Wait(0);
+                            Assert.AreEqual(1, writes, "one save for two presses");
+                            var body = window.rootVisualElement.Q<VisualElement>(className: "me-body");
+                            Assert.False(body.enabledSelf, "the menu waits while the disk is written");
+                            Assert.AreEqual("Saving…", window.SaveButton.text);
+                            Assert.False(window.SaveButton.enabledSelf);
+
+                            // A change all the same (Unity's Edit menu, a script).
+                            window.State.Add(new MenuEdit { kind = MenuEditKind.Rename, id = Id(fixture.Root, "Hat"), text = "Cap" }, "Rename Hat");
+                            pending.SetResult("Saved.");
+                            var context = System.Threading.SynchronizationContext.Current;
+                            context?.GetType().GetMethod("Exec", BindingFlags.Instance | BindingFlags.NonPublic)?.Invoke(context, null);
+                            Assert.True(window != null, "a change made meanwhile keeps the editor open");
+                            Assert.AreEqual(1, driver.Edits, "with that change");
+                            Assert.True(window.hasUnsavedChanges);
+                            Assert.True(body.enabledSelf, "the menu can be edited again");
+                        }
+                    }
+                }
+                finally { MenuEditorWindow.DiskWriter = writer; }
+            }
+        }
+
+        // A press on a footer button (they act on pointer down): the window may close under it.
+        private static void Press(MenuEditorWindow window, Button button)
+        {
+            var e = new Event { type = EventType.MouseDown, mousePosition = button.worldBound.center, button = 0, clickCount = 1 };
+            var panel = window.rootVisualElement.panel;
+            using (var evt = PointerDownEvent.GetPooled(e)) panel.visualTree.SendEvent(evt);
         }
 
         // A double click on a folder renames it: its first click opens it, and the second press, landing on the page it

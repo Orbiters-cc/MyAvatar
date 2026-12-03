@@ -16,11 +16,13 @@ namespace Orbiters.MyAvatar.Editor
     /// Checks: the avatar built the way an upload builds it (VRCFury, Modular Avatar, MCB) in a hidden copy, then what won't
     /// work in VRChat: menus and parameters, animators, holes in the body, what Quest loses (for the version Quest players
     /// see) and, when the other platform's version is open, whether both sync the same parameters. My Avatar's own
-    /// optimization is left out: names stay as they are. The avatar never changes.
+    /// optimization is left out: names stay as they are. The avatar never changes. Shown in the Orbiters settings window
+    /// (<see cref="ChecksSettings"/>), on the avatar whose My Avatar opened it.
     /// </summary>
     internal sealed class ChecksSection : AvatarSection
     {
-        private static readonly string[] StyleSheets = { "Packages/orbiters.myavatar/Editor/UI/optimization.uss", "Packages/orbiters.myavatar/Editor/UI/checks.uss" };
+        // My Avatar's buttons and the settings window's card as the frame (it lives in the Orbiters settings window).
+        private static readonly string[] StyleSheets = { "Packages/orbiters.toolkit/Runtime/EditorServices/theme.uss", "Packages/orbiters.myavatar/Editor/UI/myavatar.uss", "Packages/orbiters.myavatar/Editor/UI/optimization.uss", "Packages/orbiters.myavatar/Editor/UI/checks.uss" };
         private static readonly Color Glow = new Color(0f, .85f, .43f, .18f);
 
         private sealed class Group
@@ -58,7 +60,7 @@ namespace Orbiters.MyAvatar.Editor
         private IVisualElementScheduledItem poll;
         private string shown;
 
-        internal ChecksSection(MyAvatar avatar) : base("Checks", card: false)
+        internal ChecksSection(MyAvatar avatar) : base("", card: false)
         {
             this.avatar = avatar;
             ToolHero.Style(this);
@@ -103,7 +105,7 @@ namespace Orbiters.MyAvatar.Editor
                 : problems + warnings == 0 ? "NOTHING TO FIX" + (notes > 0 ? ", " + Count(notes, "NOTE") : "")
                 : Count(problems, "PROBLEM") + (problems > 0 && warnings > 0 ? ", " : "") + Count(warnings, "WARNING");
             string eyebrowClass = run == null || run.Running ? "muted" : run.Error != null || problems + warnings > 0 ? "warning" : null;
-            var frame = new ToolHero(hero, Glow, eyebrow, eyebrowClass, "Check the avatar as it uploads",
+            var frame = new ToolHero(hero, Glow, eyebrow, eyebrowClass, Root != null ? "Check " + Root.name + " as it uploads" : "Check the avatar as it uploads",
                 "Builds a hidden copy the way an upload does (VRCFury, Modular Avatar, MCB) and looks for what won't work in VRChat: menus and parameters, " +
                 "animators, holes in the body, what Quest loses. Your avatar doesn't change.");
             frame.Frame.name = "checks-hero";
@@ -377,6 +379,73 @@ namespace Orbiters.MyAvatar.Editor
         {
             run.Build?.Release();
             run.Other?.Release();
+        }
+    }
+
+    /// <summary>
+    /// "My Avatar · Checks", a card of the Orbiters settings window: <see cref="ChecksSection"/> on the avatar whose My Avatar
+    /// opened the settings (its Settings button), named in the card's title. It follows the next avatar that opens them, and
+    /// finds its avatar again after a script reload.
+    /// </summary>
+    [InitializeOnLoad]
+    internal static class ChecksSettings
+    {
+        internal const string Title = "My Avatar · Checks";
+        internal const string TargetKey = "Orbiters.MyAvatar.Checks.Target";
+        private static MyAvatar target;
+
+        static ChecksSettings() => OrbitersSettingsWindow.RegisterSection(Title, Build);
+
+        /// <summary>The avatar the card checks (the last one whose My Avatar opened the settings), or null.</summary>
+        internal static MyAvatar Target
+        {
+            get
+            {
+                if (target) return target;
+                string id = SessionState.GetString(TargetKey, "");
+                if (id.Length > 0 && GlobalObjectId.TryParse(id, out var global)) target = GlobalObjectId.GlobalObjectIdentifierToObjectSlow(global) as MyAvatar;
+                return target ? target : null;
+            }
+            set
+            {
+                target = value;
+                if (value) SessionState.SetString(TargetKey, GlobalObjectId.GetGlobalObjectIdSlow(value).ToString());
+                else SessionState.EraseString(TargetKey);
+            }
+        }
+
+        /// <summary>Opens the Orbiters settings on <paramref name="avatar"/>: its Checks card checks it.</summary>
+        internal static void Open(MyAvatar avatar)
+        {
+            if (avatar) Target = avatar;
+            OrbitersSettingsWindow.Open();
+        }
+
+        /// <summary>The card's content: the avatar's Checks, made again when another avatar opens the settings.</summary>
+        internal static VisualElement Build()
+        {
+            var host = new VisualElement(); host.AddToClassList("chk-settings");
+            if (AssetDatabase.LoadAssetAtPath<StyleSheet>("Packages/orbiters.myavatar/Editor/UI/checks.uss") is StyleSheet sheet) host.styleSheets.Add(sheet);
+            MyAvatar shown = null;
+            bool built = false;
+            void Show()
+            {
+                // The same object, not Unity's equality: an avatar destroyed since (its scene closed) equals null there, and
+                // its card must go.
+                var now = Target;
+                if (built && ReferenceEquals(now, shown)) return;
+                built = true; shown = now;
+                host.Clear();
+                if (now != null) { host.Add(new ChecksSection(now)); return; }
+                var empty = new Label("Open My Avatar on an avatar and click Settings at the bottom of it: its checks show here.");
+                empty.AddToClassList("chk-settings__empty");
+                host.Add(empty);
+            }
+            Show();
+            IVisualElementScheduledItem follow = null;
+            host.RegisterCallback<AttachToPanelEvent>(_ => { follow?.Pause(); follow = host.schedule.Execute(Show).Every(500); });
+            host.RegisterCallback<DetachFromPanelEvent>(_ => follow?.Pause());
+            return host;
         }
     }
 }

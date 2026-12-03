@@ -1,5 +1,16 @@
 # My Avatar
 
+## 0.10.5 — 2026-12-03
+
+- **VRChat menu: delete several items at once.** With items ticked, "Delete" under "Create folder (submenu)" leaves
+  them all out of the upload in one Undo step, as each item's red cross does.
+- **VRChat menu: "Cancel" and "Save and close".** Cancel forgets the changes and closes. Save and close closes once the
+  changes are on disk: in a scene never saved it applies them, says so and stays open; a write that fails can be tried
+  again; the menu is locked while a save is being written.
+- **A simpler page.** "Reach a rank" is folded by default, with the current and target rank on its header. The
+  d4rkAvatarOptimizer card shows in Custom only (what the upload does is unchanged). Checks moved to the Orbiters
+  settings window, for the avatar whose My Avatar opened it.
+
 ## 0.10.4 — 2026-12-03
 
 - **Setup scenes install.** An asset whose creator ships a scene to drag into the Hierarchy can be dropped on "Drop
@@ -1131,6 +1142,9 @@ offers to install it, **Add to avatar** when it is installed but not on the avat
 Avatar is not associated with d4rkAvatarOptimizer.
 
 ## Checks
+
+Since 0.10.5 the Checks card lives in the Orbiters settings window (the Settings button at the bottom of My Avatar),
+for the avatar whose My Avatar opened it.
 
 **Check** builds a hidden copy of the avatar the way an upload does: the VRChat SDK's build steps in its order (VRCFury,
 Modular Avatar, MCB, face tracking, the menu editor...), all at once as at upload, for the current build target, in its

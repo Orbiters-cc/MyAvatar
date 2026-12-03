@@ -108,7 +108,20 @@
 /* Reach a rank: the target, a column per platform with a bar per category against each rank's limit, then the steps. */
 .opt-plan-host { transition-property: opacity; transition-duration: 0.15s; }
 .opt-plan--measuring { opacity: 0.5; }
-.opt-plan .opt-panel__head { margin-bottom: 2px; }
+.opt-plan { padding-top: 6px; padding-bottom: 6px; }
+/* Its header folds it like the Materials card (chevron right folded, down open); folded, it says where the rank goes. */
+.opt-plan__head { flex-direction: row; align-items: center; height: 34px; margin: 0 -6px; padding: 0 6px; border-width: 0; border-radius: 10px; background-color: rgba(0, 0, 0, 0); cursor: link; transition-property: background-color; transition-duration: 0.12s; }
+.opt-plan__head:hover { background-color: rgba(255, 255, 255, 0.04); }
+.opt-plan__chevron { width: 12px; height: 12px; margin-right: 6px; flex-shrink: 0; --icon-color: #8c8c8c; transition-property: rotate; transition-duration: 0.15s; }
+.opt-plan__head--open .opt-plan__chevron { rotate: 90deg; }
+.opt-plan__head:hover .opt-plan__chevron { --icon-color: #e6e6e6; }
+.opt-plan__title { flex-shrink: 0; }
+.opt-plan__glance { flex-direction: row; align-items: center; flex-grow: 1; flex-shrink: 1; min-width: 0; justify-content: flex-end; overflow: hidden; }
+.opt-plan__head--open .opt-plan__glance { display: none; }
+.opt-plan__platform { margin: 0 8px 0 0; padding: 0; color: #8f8f8f; font-size: 10px; flex-shrink: 0; }
+.opt-plan__glance .opt-chip { flex-shrink: 0; }
+.opt-plan__body { padding: 2px 0 6px 0; }
+.opt-plan__target-row { flex-direction: row; margin: 2px 0 4px 0; }
 .opt-plan__target { width: 236px; flex-shrink: 1; background-color: #17181c; }
 .opt-plan__summary { margin: 4px 0 2px 0; }
 .opt-plan__summary--done { color: #00DA6D; }

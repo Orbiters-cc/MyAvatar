@@ -14,9 +14,9 @@ namespace Orbiters.MyAvatar.Editor
 {
     // Everything that makes the avatar lighter, in one frame like face tracking's: a ring with how much lighter the upload
     // downloads, the rank VRChat gives the avatar now, Small, Big or Custom optimization of the uploaded copy (the scene
-    // avatar never changes) with what VRChat would rank and download, the polygons, and a pointer to d4rkAvatarOptimizer for
-    // what only shader rewriting can do. A finished estimate updates what shows it in place: nothing under the pointer is
-    // rebuilt.
+    // avatar never changes) with what VRChat would rank and download, the polygons, and (under Custom) a pointer to
+    // d4rkAvatarOptimizer for what only shader rewriting can do. A finished estimate updates what shows it in place:
+    // nothing under the pointer is rebuilt.
     internal sealed partial class OptimizationSection : AvatarSection
     {
         private const string StyleSheetPath = "Packages/orbiters.myavatar/Editor/UI/optimization.uss";
@@ -105,6 +105,10 @@ namespace Orbiters.MyAvatar.Editor
         }
 
         private UploadOptimization Settings => avatar.uploadOptimization;
+
+        // For tests: the d4rkAvatarOptimizer card's place and the rank plan's.
+        internal VisualElement Suggestion => suggestion;
+        internal VisualElement Plan => plan;
 
         // The estimates follow the platform the project builds for: PC, or Quest (iOS) when it builds for Android (iOS). Tests
         // and captures show either without switching the project.
@@ -629,8 +633,15 @@ namespace Orbiters.MyAvatar.Editor
         private const string OptimizerPackage = "d4rkpl4y3r.d4rkavataroptimizer";
         private string shownSuggestion;
 
+        // Only under Custom: Small and Big keep the page simple. The card only points at d4rkAvatarOptimizer: whatever level is
+        // chosen, a d4rkAvatarOptimizer on the avatar runs at upload after My Avatar's changes, and none is added without a click.
         private void ShowSuggestion()
         {
+            if (Settings.level != OptimizationLevel.Custom)
+            {
+                if (shownSuggestion != "hidden") { shownSuggestion = "hidden"; suggestion.Clear(); }
+                return;
+            }
             var type = TextureOptimization.OptimizerType;
             var root = TextureOptimization.AvatarRoot(avatar);
             var present = type != null ? root.GetComponentsInChildren(type, true).FirstOrDefault() : null;

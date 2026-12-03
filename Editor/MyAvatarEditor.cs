@@ -152,7 +152,6 @@ namespace Orbiters.MyAvatar.Editor
             content.Add(new GoGoLocoSection(avatar));
             content.Add(new Expressions.MenuSection(avatar));
             content.Add(new OptimizationSection(avatar));
-            content.Add(new ChecksSection(avatar));
             content.Add(new VrmSection(avatar));
             content.Add(new Painter.PainterSection(avatar));
 #if MYAVATAR_UNITGIT
@@ -168,7 +167,7 @@ namespace Orbiters.MyAvatar.Editor
             var diagnostics = new Orbiters.Toolkit.Editor.DiagnosticsNotice(MyAvatarIssueReporter.Reporter, "in Settings (below), under My Avatar · Diagnostics");
             diagnostics.AddToClassList("myavatar-diagnostics"); root.Add(diagnostics);
             var credit = new Orbiters.Toolkit.Editor.SupportCredit(); credit.AddToClassList("myavatar-credit"); root.Add(credit);
-            var toolbar = new IMGUIContainer(DrawToolbar); toolbar.AddToClassList("myavatar-toolbar"); root.Add(toolbar);
+            var toolbar = new IMGUIContainer(() => DrawToolbar(avatar)); toolbar.AddToClassList("myavatar-toolbar"); root.Add(toolbar);
             if (AccessoriesSection.Enabled && content.enabledSelf && SessionState.GetBool(PageKey, false)) ShowPage(GalleryPage(), instant: true);
             // A drop or a ReFit asked from another view (Mixer's Hierarchy) before this Inspector showed the avatar.
             root.schedule.Execute(() => MyAvatarObjectTool.RunWaiting(this)).StartingIn(100);
@@ -477,12 +476,12 @@ namespace Orbiters.MyAvatar.Editor
         private const string BlendShapeLinksMenu = "Tools/My Custom Base (MCB)/Blendshape Links";
         private static readonly bool BlendShapeLinksInstalled = Type.GetType("BlendShapeLinksDebugWindow, mcb.Editor") != null;
 
-        // Bottom toolbar in Unity's own style, like MCB's.
-        private static void DrawToolbar()
+        // Bottom toolbar in Unity's own style, like MCB's. Settings opens on this avatar: its Checks act on it.
+        private static void DrawToolbar(MyAvatar avatar)
         {
             EditorGUILayout.BeginHorizontal(EditorStyles.toolbar);
-            if (GUILayout.Button(new GUIContent("Settings", "Orbiters settings: production (default) or development server."), EditorStyles.toolbarButton, GUILayout.Width(126f)))
-                Orbiters.Toolkit.Editor.OrbitersSettingsWindow.Open();
+            if (GUILayout.Button(new GUIContent("Settings", "Orbiters settings: the server (production by default), and the checks of this avatar as it uploads."), EditorStyles.toolbarButton, GUILayout.Width(126f)))
+                ChecksSettings.Open(avatar);
             using (new EditorGUI.DisabledScope(!BlendShapeLinksInstalled))
             {
                 var links = new GUIContent("Blendshape Links", BlendShapeLinksInstalled

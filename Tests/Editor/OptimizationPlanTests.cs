@@ -7,9 +7,11 @@ using Orbiters.Toolkit.Editor;
 using Orbiters.Toolkit.Editor.VRChat;
 using Orbiters.Toolkit.Editor.VRChat.Budget;
 using Orbiters.Toolkit.VRChat;
+using UnityEditor;
 using UnityEditor.SceneManagement;
 using UnityEngine;
 using UnityEngine.SceneManagement;
+using UnityEngine.UIElements;
 using VRC.SDK3.Avatars.Components;
 using VRC.SDKBase.Validation.Performance;
 using VRC.SDKBase.Validation.Performance.Stats;
@@ -430,6 +432,81 @@ namespace Orbiters.MyAvatar.Editor.Tests
             var all = LibraryStore.Read<List<MeasuredBuilds.Record>>(MeasuredBuilds.FileName);
             Assert.That(all.Count, Is.EqualTo(2));
             Assert.That(all.Single(r => r.Platform == "pc").Bytes, Is.EqualTo(3));
+        }
+
+        // ---- The card ----
+
+        // "Reach a rank" starts folded, its header saying where the rank goes; opened, the rank picker and the rest show, and
+        // a card made later (the Inspector rebuilt) opens it as it was left.
+        [Test] public void ReachARankStartsFoldedAndRemembersItsState()
+        {
+            if (!AvatarBudget.Ready) Assert.Ignore("The VRChat SDK has not loaded its performance levels yet.");
+            bool was = OptimizationSection.PlanOpen;
+            SessionState.EraseBool("Orbiters.MyAvatar.RankPlan.Open");
+            OptimizationSection.ShowQuest = false;
+            try
+            {
+                Skinned(root.transform, "Body", 300);
+                Estimate();
+                var section = new OptimizationSection(settings);
+                using var host = new TestPanel(section);
+                var head = section.Plan.Q<VisualElement>(className: "opt-plan__head");
+                Assert.That(head, Is.Not.Null, "the plan shows");
+                Assert.That(OptimizationSection.PlanOpen, Is.False);
+                Assert.That(head.ClassListContains("opt-plan__head--open"), Is.False, "folded at first");
+                Assert.That(head.Q<Label>(className: "opt-plan__title").text, Is.EqualTo("Reach a rank"));
+                Assert.That(head.Q<Label>(className: "opt-chip"), Is.Not.Null, "folded, its header shows the rank at upload");
+                Assert.That(section.Plan.Q<VisualElement>(className: "opt-plan__target"), Is.Null, "the rank picker is inside");
+                Assert.That(section.Plan.Q<VisualElement>(className: "opt-plan__columns"), Is.Null, "nothing else is built while folded");
+
+                // A press on the header: it turns at once, the body follows on the next frame.
+                host.Press(head);
+                Assert.That(head.ClassListContains("opt-plan__head--open"), Is.True, "the chevron turns on the press");
+                host.Wait(0);
+                Assert.That(OptimizationSection.PlanOpen, Is.True);
+                Assert.That(head.ClassListContains("opt-plan__head--open"), Is.True, "the same header stays"); 
+                Assert.That(section.Plan.Q<VisualElement>(className: "opt-plan__target"), Is.Not.Null, "open: the picker");
+                Assert.That(section.Plan.Q<VisualElement>(className: "opt-plan__columns"), Is.Not.Null);
+
+                var again = new OptimizationSection(settings);
+                Assert.That(again.Plan.Q<VisualElement>(className: "opt-plan__head").ClassListContains("opt-plan__head--open"), Is.True, "remembered");
+                Assert.That(again.Plan.Q<VisualElement>(className: "opt-plan__target"), Is.Not.Null);
+                // The keyboard folds it too.
+                using (var other = new TestPanel(again))
+                {
+                    TestPanel.Enter(again.Plan.Q<VisualElement>(className: "opt-plan__head"));
+                    other.Wait(0);
+                }
+                Assert.That(OptimizationSection.PlanOpen, Is.False);
+                Assert.That(again.Plan.Q<VisualElement>(className: "opt-plan__target"), Is.Null, "folded again");
+                Assert.That(new OptimizationSection(settings).Plan.Q<VisualElement>(className: "opt-plan__head").ClassListContains("opt-plan__head--open"), Is.False);
+            }
+            finally
+            {
+                OptimizationSection.PlanOpen = was;
+                OptimizationSection.ShowQuest = null;
+            }
+        }
+
+        // The d4rkAvatarOptimizer card only shows under Custom; what the upload runs is the level's, card or not.
+        [Test] public void TheD4rkCardShowsOnlyUnderCustom()
+        {
+            OptimizationSection.ShowQuest = false;
+            try
+            {
+                foreach (var level in new[] { OptimizationLevel.Off, OptimizationLevel.Small, OptimizationLevel.Big })
+                {
+                    settings.uploadOptimization.level = level;
+                    var passes = settings.uploadOptimization.Passes;
+                    var section = new OptimizationSection(settings);
+                    Assert.That(section.Suggestion.childCount, Is.EqualTo(0), level + ": no card");
+                    Assert.That(settings.uploadOptimization.Passes, Is.EqualTo(passes), level + ": the same changes at upload");
+                }
+                settings.uploadOptimization.level = OptimizationLevel.Custom;
+                var custom = new OptimizationSection(settings);
+                Assert.That(custom.Suggestion.Q<VisualElement>(className: "opt-more"), Is.Not.Null, "Custom: the card");
+            }
+            finally { OptimizationSection.ShowQuest = null; }
         }
     }
 }
