@@ -49,6 +49,8 @@ namespace Orbiters.MyAvatar.Editor
         {
             public List<string> packages = new List<string>(), assets = new List<string>(), models = new List<string>(), images = new List<string>();
             public List<Companion> companions = new List<Companion>();
+            /// <summary>Setup scenes from outside the project: copied in to be read (<see cref="AccessoryScenes.CopyScenes"/>).</summary>
+            public List<string> scenes = new List<string>();
             public List<Doc> docs = new List<Doc>();
             public List<string> refused = new List<string>();
             /// <summary>Source files that are not Unity models (.blend, .max): shown with the accessories, never with textures.</summary>
@@ -78,7 +80,7 @@ namespace Orbiters.MyAvatar.Editor
             /// <summary>Why it is not imported at all, or what was left out of it.</summary>
             public string refused, note;
             public List<string> code = new List<string>();
-            /// <summary>GUIDs of the prefabs and models it brings.</summary>
+            /// <summary>GUIDs of the prefabs, models and setup scenes it brings.</summary>
             public List<string> guids = new List<string>();
             /// <summary>GUIDs of the textures it brings: the drop's textures when it brings nothing to put on.</summary>
             public List<string> images = new List<string>();
@@ -94,13 +96,15 @@ namespace Orbiters.MyAvatar.Editor
         private sealed class Budget : ArchiveBudget
         {
             public int archives;
+            /// <summary>Setup scenes met, read up to <see cref="AccessoryScenes.MaxScenes"/>.</summary>
+            public int scenes;
             /// <summary>Files and folders read, opened archives' included.</summary>
             public int walked;
             public Budget() : base(MaxArchiveEntries, MaxArchiveBytes, MaxArchiveBytes, 0, "drop") { }
         }
 
         /// <summary>
-        /// Whether a drop holds clothes or accessories (packages, archives, prefabs, models), not only textures: in what was
+        /// Whether a drop holds clothes or accessories (packages, archives, prefabs, models, setup scenes), not only textures: in what was
         /// dropped, or in its folders <see cref="MaxItemDepth"/> levels deep. Read from the drop's one listing.
         /// </summary>
         internal static bool HoldsAccessory(TextureImport.Listing listing) =>
@@ -113,7 +117,7 @@ namespace Orbiters.MyAvatar.Editor
         private static bool ItemFile(string path)
         {
             string ext = Ext(path);
-            return ext == ".unitypackage" || ext == ".zip" || ext == ".prefab" || Models.Contains(ext);
+            return ext == ".unitypackage" || ext == ".zip" || ext == ".prefab" || ext == ".unity" || Models.Contains(ext);
         }
 
         // What a texture pack's package may hold besides textures: their materials, readmes, and folders.
@@ -204,7 +208,15 @@ namespace Orbiters.MyAvatar.Editor
                 drop.sources.Add(name + ": a source file, not a Unity model. Export it as FBX first.");
                 drop.others.Add(ext);
             }
-            else if (ext == ".unity") drop.refused.Add(name + ": setup scenes are not supported yet. Drop the model or prefab it uses.");
+            // A creator's setup scene: read for the items it holds once the drop is in the project (AccessoryScenes).
+            else if (ext == ".unity")
+            {
+                if (++budget.scenes > AccessoryScenes.MaxScenes) drop.refused.Add($"{name}: left out, a drop reads {AccessoryScenes.MaxScenes} setup scenes at most.");
+                else if (SafeLength(path) > AccessoryScenes.MaxSceneBytes) drop.refused.Add($"{name}: too large for a setup scene (over {AccessoryScenes.MaxSceneBytes / (1024 * 1024)} MB), not read.");
+                else if (asset != null) drop.assets.Add(asset);
+                else drop.scenes.Add(path);
+                if (depth == 0) parents.Add(Path.GetDirectoryName(path));
+            }
             else drop.others.Add(ext);
         }
 
@@ -351,7 +363,7 @@ namespace Orbiters.MyAvatar.Editor
             review.code = preview.CodeFiles;
             review.replaced = preview.Replaced;
             var imported = preview.Added.Concat(preview.Replaced).Concat(preview.Unchanged).ToList();
-            review.guids = imported.Where(c => AccessoryCandidates.IsItem(c.PackagePath)).Select(c => c.Guid).ToList();
+            review.guids = imported.Where(c => AccessoryCandidates.IsItem(c.PackagePath) || AccessoryScenes.IsScene(c.PackagePath)).Select(c => c.Guid).ToList();
             var images = imported.Where(c => TextureImport.Supported(c.PackagePath) && !TextureImport.NotTexture.IsMatch(Path.GetFileNameWithoutExtension(c.PackagePath))).ToList();
             review.images = images.Select(c => c.Guid).ToList();
             review.imageEntries = images.Select(c => (c.Guid, c.PackagePath)).ToList();
@@ -444,13 +456,15 @@ namespace Orbiters.MyAvatar.Editor
             UnityPackageImport.ImportAsync(path, cancellation, starting);
 
         /// <summary>
-        /// The drop is over (put on, dismissed, failed): the models it copied go once nothing uses them, those worn stay as
-        /// long as they are (<see cref="GeneratedAssets"/>).
+        /// The drop is over (put on, dismissed, failed): the items it saved from setup scenes that were never put on
+        /// (<paramref name="added"/> were) go now; the models it copied, and the items put on and since undone, go once
+        /// nothing uses them, those worn stay as long as they are (<see cref="GeneratedAssets"/>).
         /// </summary>
-        internal static void ReleaseCopies(string batch)
+        internal static void ReleaseCopies(string batch, ICollection<string> added)
         {
             string folder = Folder + "/" + batch;
             if (string.IsNullOrEmpty(batch) || !AssetDatabase.IsValidFolder(folder)) return;
+            AccessoryScenes.RemoveUnused(batch, added ?? new string[0]);
             GeneratedAssets.Track(AssetDatabase.FindAssets("", new[] { folder }).Select(AssetDatabase.GUIDToAssetPath).Append(folder));
             GeneratedAssets.SweepSoon();
         }
@@ -593,5 +607,11 @@ namespace Orbiters.MyAvatar.Editor
         }
 
         private static string Ext(string path) => Path.GetExtension(path).ToLowerInvariant();
+
+        private static long SafeLength(string path)
+        {
+            try { return new FileInfo(path).Length; }
+            catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException) { return long.MaxValue; }
+        }
     }
 }

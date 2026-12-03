@@ -13,6 +13,9 @@ namespace Orbiters.MyAvatar.Editor
     internal sealed class TextureSlot
     {
         public string materialName, shader, property, description, role, existingName, rendererPath, rendererKind;
+        // The object holding the renderers apart from the skeleton ("Rexouium Spiky hair V2" for a hair put under the head
+        // bone), else the renderer: names a material whose own name says nothing ("Material.008").
+        public string owner;
         public string existingPath;
         public int existingWidth, existingHeight;
         public Material material;
@@ -87,6 +90,7 @@ namespace Orbiters.MyAvatar.Editor
                         continue;
                     }
                     var slots = byMaterial[material] = new List<TextureSlot>();
+                    string owner = owners.Holder(renderer);
                     var shader = Orbiters.Toolkit.Editor.MaterialSurfaceMaps.OriginalShader(material) ?? material.shader;
                     string shaderName = ShaderName(material);
                     rendererPath ??= AnimationUtility.CalculateTransformPath(renderer.transform, avatar.transform);
@@ -103,7 +107,7 @@ namespace Orbiters.MyAvatar.Editor
                             shader = shaderName, property = template.property, description = template.description, role = template.role,
                             secondary = template.secondary, existing = texture, existingName = texture ? texture.name : "",
                             existingPath = path, existingWidth = texture ? texture.width : 0, existingHeight = texture ? texture.height : 0,
-                            rendererPath = rendererPath, rendererKind = kind, active = visible };
+                            rendererPath = rendererPath, rendererKind = kind, active = visible, owner = owner };
                         slot.renderers.Add(renderer.name); slot.parts.Add((renderer, index));
                         slot.ownerWords.UnionWith(ownerWords); slot.namingWords.UnionWith(namingWords);
                         slots.Add(slot); result.Add(slot);
@@ -153,6 +157,15 @@ namespace Orbiters.MyAvatar.Editor
                 return (all, naming);
             }
 
+            // The outermost object above the renderer that is not the skeleton (an accessory put under a bone), else the renderer.
+            internal string Holder(Renderer renderer)
+            {
+                var holder = renderer.transform;
+                for (var t = renderer.transform.parent; t && t != root; t = t.parent)
+                    if (!bones.Contains(t) && !(hips && hips.IsChildOf(t))) holder = t;
+                return holder.name.Trim();
+            }
+
             private int Held(Transform t)
             {
                 if (!heldMaterials.TryGetValue(t, out int count))
@@ -171,6 +184,13 @@ namespace Orbiters.MyAvatar.Editor
                 return !string.IsNullOrEmpty(path) && AssetImporter.GetAtPath(path) is ModelImporter ? path : null;
             }
         }
+
+        /// <summary>
+        /// A material as the user knows its part: a default name ("Material.008") says nothing, so the object holding it
+        /// follows ("Material.008 · Rexouium Spiky hair V2").
+        /// </summary>
+        internal static string Display(TextureSlot slot) =>
+            string.IsNullOrEmpty(slot.owner) || slot.owner == slot.materialName || Identity(slot.materialName).Any(w => w.IndexOf('#') < 0) ? slot.materialName : slot.materialName + " · " + slot.owner;
 
         // Locked shaders report the shader they were generated from (Poiyomi stores it in the OriginalShader tag).
         internal static string ShaderName(Material material)
@@ -522,7 +542,71 @@ namespace Orbiters.MyAvatar.Editor
 
         // ---- Matching ---------------------------------------------------------------------------------------
 
-        private sealed class Candidate { public TextureSlot slot; public double evidence, score; }
+        private sealed class Candidate { public TextureSlot slot; public double evidence, home, score; }
+
+        // My Avatar's own files (drop folders, material copies): where it put something says nothing of what it is.
+        private const string Generated = "Assets/Orbiters/MyAvatar/";
+
+        // The folder of a project file that can say which part it belongs to, else null: not My Avatar's own folders, not
+        // the project's root folders, not Unity's built-in resources.
+        private static string Home(string assetPath)
+        {
+            if (string.IsNullOrEmpty(assetPath) || assetPath.StartsWith(Generated, StringComparison.Ordinal) ||
+                !assetPath.StartsWith("Assets/", StringComparison.Ordinal) && !assetPath.StartsWith("Packages/", StringComparison.Ordinal)) return null;
+            string folder = System.IO.Path.GetDirectoryName(assetPath).Replace('\\', '/');
+            return folder == "Assets" || folder == "Packages" ? null : folder;
+        }
+
+        // The folders of each material's own files: the material, the meshes drawing it, the images in its slots.
+        private static Dictionary<Material, HashSet<string>> Homes(IEnumerable<IGrouping<Material, TextureSlot>> materials)
+        {
+            var homes = new Dictionary<Material, HashSet<string>>();
+            foreach (var group in materials)
+            {
+                var set = homes[group.Key] = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                void Add(string path) { string folder = Home(path); if (folder != null) set.Add(folder); }
+                Add(AssetDatabase.GetAssetPath(group.Key));
+                foreach (var slot in group) Add(slot.existingPath);
+                foreach (var (renderer, _) in group.First().parts)
+                {
+                    if (!renderer) continue;
+                    var mesh = renderer is SkinnedMeshRenderer skinned ? skinned.sharedMesh : renderer.TryGetComponent(out MeshFilter filter) ? filter.sharedMesh : null;
+                    if (mesh) Add(AssetDatabase.GetAssetPath(mesh));
+                }
+            }
+            return homes;
+        }
+
+        // The folders a dropped project image lies in that can say whose it is: its own and the one holding it (an item's
+        // "textures" folder and the item's folder), never Assets itself or what is further up.
+        private static List<string> SourceFolders(TextureEntry texture)
+        {
+            var folders = new List<string>();
+            const string asset = "asset:";
+            if (texture.sourceKey == null || !texture.sourceKey.StartsWith(asset, StringComparison.Ordinal)) return folders;
+            for (string folder = Home(AssetDatabase.GUIDToAssetPath(texture.sourceKey.Substring(asset.Length))); folder != null && folder.IndexOf('/') > 0 && folders.Count < 2;
+                 folder = System.IO.Path.GetDirectoryName(folder).Replace('\\', '/'))
+                folders.Add(folder);
+            return folders;
+        }
+
+        // Default material names: "Material.002" names one material. Other generic words with a number ("IMG_0398", "Height_4")
+        // are camera, export or copy numbers.
+        private static readonly HashSet<string> MaterialNames = new HashSet<string> { "material", "mat" };
+
+        // Words of the names cameras, phones and image editors give ("IMG_0398", "DSC_0042", "Untitled-1", "New Layer copy").
+        private static readonly HashSet<string> Meaningless = new HashSet<string> { "img", "image", "images", "dsc", "dscn", "dscf", "pxl", "photo",
+            "pic", "screenshot", "untitled", "unnamed", "new", "copy", "export", "file", "download", "whatsapp", "edited", "texture", "tex", "layer" };
+
+        /// <summary>A name that says nothing of a part: only map, generic or camera words and numbers ("base 2", "IMG_0398").</summary>
+        internal static bool Nameless(string fileName) => Nameless(Identity(System.IO.Path.GetFileNameWithoutExtension(fileName ?? "")));
+
+        private static bool Nameless(IEnumerable<string> identity) => identity.All(w =>
+        {
+            int number = w.IndexOf('#');
+            string word = number < 0 ? w : w.Substring(0, number);
+            return Meaningless.Contains(word) || number > 0 && Generic.Contains(word);
+        });
 
         internal static void Match(List<TextureEntry> textures, List<TextureSlot> slots, Dictionary<Texture2D, TextureStats> stats, Dictionary<string, List<TextureMemory.Slot>> memory)
         {
@@ -589,6 +673,20 @@ namespace Orbiters.MyAvatar.Editor
                 if (!lowered.ContainsKey(name)) { lowered[name] = name.ToLowerInvariant(); shownTokens[name] = Tokens(name, stem: false); }
             foreach (var slot in slots) slotText[slot] = (slot.property + " " + slot.description).ToLowerInvariant();
 
+            // Where a dropped project image lies: in the folder of a part's own model, material or images (an accessory's
+            // "textures" beside its model), it is that part's, whatever its name ("base 2.jpg"). A folder several materials
+            // share counts for each of them as much as a word they share.
+            var sources = textures.ToDictionary(t => t, SourceFolders);
+            var homes = sources.Values.Any(f => f.Count > 0) ? Homes(materials) : null;
+            var homeWeight = new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase);
+            double HomeWeight(string folder)
+            {
+                if (homeWeight.TryGetValue(folder, out double value)) return value;
+                int count = visible.Count(m => homes[m].Contains(folder));
+                if (count == 0) count = homes.Count(p => p.Value.Contains(folder));
+                return homeWeight[folder] = count == 0 ? 0 : 1.0 / count;
+            }
+
             var linked = new List<TextureEntry>();
             var grouped = new List<TextureEntry>();
             var layout = new UvLayouts();
@@ -604,7 +702,7 @@ namespace Orbiters.MyAvatar.Editor
                 var identity = identities[texture];
                 // A default material name with its number ("Material.002") names one material: a set made for one this avatar
                 // doesn't have (a part since removed) is not guessed onto another part.
-                string missing = identity.FirstOrDefault(w => w.IndexOf('#') > 0 && Generic.Contains(w.Substring(0, w.IndexOf('#'))) &&
+                string missing = identity.FirstOrDefault(w => w.IndexOf('#') > 0 && MaterialNames.Contains(w.Substring(0, w.IndexOf('#'))) &&
                     !materials.Any(g => nameBag[g.Key].Contains(w) || contextBag[g.Key].Contains(w)));
                 if (missing != null)
                 {
@@ -636,6 +734,18 @@ namespace Orbiters.MyAvatar.Editor
                 }
                 string file = texture.fileName.ToLowerInvariant();
                 var fileSecondary = SecondaryWords.Where(file.Contains).ToList();
+                // The folder is evidence only for the one material it points at more than at any other: a folder several parts
+                // share equally (an avatar's "Textures") leads nowhere.
+                Material leader = null;
+                double lead = 0;
+                var found = sources[texture];
+                if (homes != null && found.Count > 0)
+                {
+                    var leads = materials.Select(g => (material: g.Key, value: found.Where(homes[g.Key].Contains).Select(HomeWeight).DefaultIfEmpty(0).Max()))
+                        .Where(p => p.value > 0).OrderByDescending(p => p.value).Take(2).ToList();
+                    if (leads.Count == 1 || leads.Count == 2 && leads[0].value > leads[1].value) (leader, lead) = leads[0];
+                }
+                double HomeOf(Material material) => material == leader ? lead : 0;
                 var ranked = new List<Candidate>();
                 Candidate best = null;
                 foreach (var slot in slots)
@@ -643,21 +753,31 @@ namespace Orbiters.MyAvatar.Editor
                     if (!CanAutoAssign(texture, slot)) continue;
                     double fit = RoleFit(texture.role, slot);
                     if (double.IsNaN(fit)) continue;
-                    double evidence = Evidence(slotBag[slot]) * 3 + Evidence(nameBag[slot.material]) * 3 + Evidence(contextBag[slot.material]) * 1.5 + Evidence(meshBag[slot.material]);
+                    double home = HomeOf(slot.material) * 2;
+                    double evidence = Evidence(slotBag[slot]) * 3 + Evidence(nameBag[slot.material]) * 3 + Evidence(contextBag[slot.material]) * 1.5 + Evidence(meshBag[slot.material]) + home;
                     string current = shown[slot];
                     if (lowered[current] == plainName) evidence += 10;
                     // A variant of the texture now in the slot keeps its whole name and adds to it ("Body_BaseMap" ->
                     // "Body_BaseMap_Green"): the strongest sign short of the same name.
                     else if (Variant(current)) evidence += 8;
-                    var candidate = new Candidate { slot = slot, evidence = evidence, score = evidence + fit + Preference(fileSecondary, slotText[slot], slot) };
+                    var candidate = new Candidate { slot = slot, evidence = evidence, home = home, score = evidence + fit + Preference(fileSecondary, slotText[slot], slot) };
                     ranked.Add(candidate);
                     if (best == null || candidate.score > best.score) best = candidate;
                 }
+                // Every candidate, for a guess made without a clear match.
+                var all = ranked;
                 // Only candidates within .5 of the best can join its group or rival it: the rest is never sorted.
                 if (best != null) ranked = ranked.Where(c => best.score - c.score < .5).OrderByDescending(c => c.score).ToList();
                 if (best == null && slots.Any(s => Packed(texture.role, s.role)))
                 { texture.reason = $"No {texture.role} slot here: metallic maps pack metallic and smoothness in their channels. Choose a slot below if this image is packed that way."; continue; }
-                if (best == null || best.evidence < 1) { texture.reason = NoClearMatchReason + " Choose a slot below."; if (best != null) Suggest(texture, best.slot); continue; }
+                // A guess is a suggestion only when something points at its material more than at any other: without evidence
+                // (only the kind of map), or with another material as likely, the slot menu offers every part alike.
+                if (best == null || best.evidence < 1)
+                {
+                    texture.reason = NoClearMatchReason + (Nameless(Identity(bare).Concat(IdentityOf(texture.folder))) ? " Its name does not say where it goes." : "") + " Choose a slot below.";
+                    if (best != null && best.evidence > 0 && !all.Any(c => c.slot.material != best.slot.material && c.evidence >= best.evidence)) Suggest(texture, best.slot);
+                    continue;
+                }
                 // Parts of one mesh that share a UV layout (colour variants of the same strands, for example) are one target:
                 // a single texture set covers all of them.
                 var group = ranked.Skip(1).Where(c => best.score - c.score < .5 && c.slot.property == best.slot.property && c.slot.material != best.slot.material &&
@@ -671,7 +791,8 @@ namespace Orbiters.MyAvatar.Editor
                         : $"Probably {best.slot.materialName}, but {rival.slot.materialName} is about as likely.";
                     Suggest(texture, best.slot); continue;
                 }
-                Assign(texture, best.slot, (float)Math.Min(.99, .9 + best.evidence / 100), "Matched " + best.slot.materialName + " / " + best.slot.description + " by name.");
+                Assign(texture, best.slot, (float)Math.Min(.99, .9 + best.evidence / 100), "Matched " + best.slot.materialName + " / " + best.slot.description +
+                    (best.evidence - best.home < 1 ? ": it is in the folder of its model and materials." : " by name."));
                 foreach (var member in group) grouped.Add(Link(texture, member.slot, "Shares its mesh and UV layout with " + best.slot.materialName + "."));
             }
             SeparateEmission(textures, slots, stats);

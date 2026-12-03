@@ -42,7 +42,8 @@ namespace Orbiters.MyAvatar.Editor
             {
                 var box = new VisualElement(); box.AddToClassList("texture-group"); list.Add(box);
                 var top = new VisualElement(); top.AddToClassList("texture-group__header"); box.Add(top);
-                var title = new Label(group.Key ?? NoTarget); title.AddToClassList("texture-group__title"); top.Add(title);
+                var named = group.Key == null ? null : slots.FirstOrDefault(s => s.materialName == group.Key);
+                var title = new Label(group.Key == null ? NoTarget : named != null ? TextureMatching.Display(named) : group.Key); title.AddToClassList("texture-group__title"); top.Add(title);
                 title.tooltip = group.Key != null ? "The material these images most likely belong to." : "My Avatar found no material these images clearly belong to.";
                 var count = new Label(group.Count().ToString()); count.AddToClassList("texture-group__count"); top.Add(count);
                 var entries = group.ToList();
@@ -52,7 +53,7 @@ namespace Orbiters.MyAvatar.Editor
         }
 
         // The material an image most likely belongs to, or null when nothing clearly fits.
-        private static string Target(TextureEntry entry) =>
+        internal static string Target(TextureEntry entry) =>
             string.IsNullOrEmpty(entry.suggestedMaterialName) || (entry.reason ?? "").StartsWith(TextureMatching.NoClearMatchReason, System.StringComparison.Ordinal)
                 ? null : entry.suggestedMaterialName;
 
@@ -84,7 +85,7 @@ namespace Orbiters.MyAvatar.Editor
             // The best guess in one click, and every other compatible slot one menu away.
             if (suggested.Length == 1)
             {
-                var use = MyAvatarEditor.Button(underTarget ? "Use" : "Use on " + suggested[0].materialName, () => Choose(suggested[0]));
+                var use = MyAvatarEditor.Button(underTarget ? "Use" : "Use on " + TextureMatching.Display(suggested[0]), () => Choose(suggested[0]));
                 use.tooltip = "Use on " + suggested[0].Label;
                 use.AddToClassList("texture-choose"); actions.Add(use);
             }
@@ -115,7 +116,7 @@ namespace Orbiters.MyAvatar.Editor
             foreach (var same in offered.GroupBy(s => s.material).Select(g => g.First()).GroupBy(s => s.materialName))
                 foreach (var slot in same)
                 {
-                    string name = Item(slot.materialName) + (same.Count() > 1 ? " · " + slot.rendererPath.Replace("/", " › ") : "");
+                    string name = Item(same.Count() > 1 ? slot.materialName + " · " + slot.rendererPath.Replace("/", " › ") : TextureMatching.Display(slot));
                     for (int n = 2; names.ContainsValue(name); n++) name = Item(slot.materialName) + " · " + slot.rendererPath.Replace("/", " › ") + " (" + n + ")";
                     names[slot.material] = name;
                 }

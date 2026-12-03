@@ -1,5 +1,24 @@
 # My Avatar
 
+## 0.10.4 — 2026-12-03
+
+- **Setup scenes install.** An asset whose creator ships a scene to drag into the Hierarchy can be dropped on "Drop
+  anything" (the scene, its folder, or its package): My Avatar reads the scene without opening it, offers the items it
+  holds and puts the chosen one on the avatar as it does a prefab, with the scene's materials and PhysBones. Guide
+  boards, lights, cameras, demo avatars and a copy of the avatar's own base are left out; objects an item refers to
+  elsewhere in the scene (colliders, constraint sources) come with it. An item whose files the project does not have is
+  left out and said so. Limits: 64 MB per scene, 4 scenes per drop, 12 items per scene.
+- **Textures reach a part placed by hand.** An image kept in the project next to a part's own model, material or
+  textures now counts for that part, so a creator's "base 2.jpg" goes to the hair it ships with even when the hair was
+  dragged under the head bone by hand.
+- **No guess without a reason.** An image whose name and folder say nothing no longer gets a one-click "Use on" for
+  whichever material came first; it asks for a slot. Camera and export names (IMG_0398, Untitled-1) say so plainly.
+- A material with a default name is shown with its object: "Material.008 · Rexouium Spiky hair V2".
+- The drop's status says what is left: how many have a likely slot to confirm and how many need one chosen.
+- The chooser's wording for one remaining item; items of a drop that were not chosen are removed when the choice ends.
+- Diagnostics: a new route value, "accessory, from a setup scene".
+- Tests: `AccessorySceneTests`, `TextureMatchingTests`, `TextureMatchingEquivalenceTests`.
+
 ## 0.10.3 — 2026-12-02
 
 - **Dropping a folder of textures works however the pack is laid out.** The drop field reads subfolders (6 levels, up

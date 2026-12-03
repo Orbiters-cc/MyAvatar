@@ -276,6 +276,138 @@ namespace Orbiters.MyAvatar.Editor.Tests
             Assert.AreSame(sent[occlusion], change.slot);
         }
 
+        // A hair put under the head bone by hand (not through My Avatar), with Unity's Standard shader and Blender's default
+        // material name: an image kept in its own folder ("textures/base 2.png" beside its model and material) goes to it,
+        // though its name says nothing. An image from elsewhere with nothing pointing anywhere names no material, and the slot
+        // menu names the object holding "Material.008".
+        [Test] public void ImagesKeptWithAPartPlacedUnderABoneGoToIt()
+        {
+            string root = "Assets/MyAvatarHandPlaced-" + System.Guid.NewGuid().ToString("N").Substring(0, 8);
+            TextureImport.EnsureFolder(root + "/textures"); folders.Add(root);
+            var avatar = Avatar(("BodyMatt", "Body_BaseMap"), ("MiscMatt", "Misc_BaseMap"));
+            var armature = new GameObject("Armature"); armature.transform.SetParent(avatar.transform, false);
+            var hips = new GameObject("Hips"); hips.transform.SetParent(armature.transform, false);
+            var head = new GameObject("Head"); head.transform.SetParent(hips.transform, false);
+            var skin = new GameObject("Skin"); skin.transform.SetParent(avatar.transform, false);
+            var skinned = skin.AddComponent<SkinnedMeshRenderer>();
+            skinned.bones = new[] { armature.transform, hips.transform, head.transform };
+            skinned.sharedMesh = Own(Triangle());
+            skinned.sharedMaterial = Own(new Material(Shader.Find("Standard")) { name = "SkinMatt" });
+
+            var hairRoot = new GameObject("Spiky hair "); hairRoot.transform.SetParent(head.transform, false);
+            var strands = new GameObject("NurbsPath.001"); strands.transform.SetParent(hairRoot.transform, false);
+            var mesh = Triangle();
+            UnityEditor.AssetDatabase.CreateAsset(mesh, root + "/Spiky hair mesh.asset");
+            strands.AddComponent<MeshFilter>().sharedMesh = mesh;
+            var hair = new Material(Shader.Find("Standard")) { name = "Material.008" };
+            UnityEditor.AssetDatabase.CreateAsset(hair, root + "/Material.008.mat");
+            strands.AddComponent<MeshRenderer>().sharedMaterial = hair;
+            string imagePath = root + "/textures/base 2.png";
+            var image = new Texture2D(4, 4);
+            System.IO.File.WriteAllBytes(imagePath, image.EncodeToPNG());
+            Object.DestroyImmediate(image);
+            UnityEditor.AssetDatabase.ImportAsset(imagePath, UnityEditor.ImportAssetOptions.ForceSynchronousImport);
+
+            // The asset as the renderer holds it now (creating the image's asset reloads the folder's assets).
+            hair = strands.GetComponent<MeshRenderer>().sharedMaterial;
+            var kept = new TextureEntry { texture = UnityEditor.AssetDatabase.LoadAssetAtPath<Texture2D>(imagePath), fileName = "base 2.png", role = "color", sourceKey = TextureMemory.SourceKey(imagePath) };
+            var elsewhere = TextureEntry("base 3.png", "color");
+            var slots = TextureMatching.Slots(avatar);
+            TextureMatching.Match(new List<TextureEntry> { kept, elsewhere }, slots, new Dictionary<Texture2D, TextureStats>(), new Dictionary<string, List<TextureMemory.Slot>>());
+            Assert.AreSame(hair, kept.material, kept.reason);
+            Assert.AreEqual("_MainTex", kept.property);
+            StringAssert.Contains("folder of its model", kept.reason);
+            Assert.IsNull(elsewhere.material, elsewhere.reason);
+            Assert.IsNull(elsewhere.suggestedMaterialName, "no guess without evidence");
+
+            Assert.AreEqual("Material.008 · Spiky hair", TextureMatching.Display(slots.First(s => s.material == hair)));
+            Assert.AreEqual("BodyMatt", TextureMatching.Display(slots.First(s => s.materialName == "BodyMatt")));
+            Assert.That(MyAvatarResults.MenuItems(elsewhere, slots).Select(i => i.path), Has.Some.StartsWith("Material.008 · Spiky hair/"));
+        }
+
+        // Four parts' materials side by side in one folder, an image without a part name in its "Textures" subfolder: the
+        // folder points at all four alike, so it gives neither a match nor a suggestion, whatever order the parts come in.
+        [Test] public void AFolderSharedByPartsAlikeLeadsNowhere([Values(false, true)] bool reversed)
+        {
+            string root = "Assets/MyAvatarSharedFolder-" + System.Guid.NewGuid().ToString("N").Substring(0, 8);
+            TextureImport.EnsureFolder(root + "/Textures"); folders.Add(root);
+            var avatar = Avatar(("BodyMatt", "Body_BaseMap"));
+            var names = new[] { "Ears", "Tail", "Claws", "Teeth" };
+            foreach (var name in reversed ? names.Reverse() : names)
+            {
+                var part = new GameObject(name + " mesh"); part.transform.SetParent(avatar.transform, false);
+                var mesh = Triangle();
+                UnityEditor.AssetDatabase.CreateAsset(mesh, root + "/" + name + " mesh.asset");
+                part.AddComponent<MeshFilter>().sharedMesh = mesh;
+                var material = new Material(Shader.Find("Standard")) { name = "Material." + name.Length + name[0] };
+                UnityEditor.AssetDatabase.CreateAsset(material, root + "/" + name + ".mat");
+                part.AddComponent<MeshRenderer>().sharedMaterial = material;
+            }
+            var entry = Imported(root + "/Textures/base.png", "color");
+            TextureMatching.Match(new List<TextureEntry> { entry }, TextureMatching.Slots(avatar), new Dictionary<Texture2D, TextureStats>(), new Dictionary<string, List<TextureMemory.Slot>>());
+            Assert.IsNull(entry.material, entry.reason);
+            Assert.IsNull(entry.suggestedMaterialName, "no one-click guess between equals");
+            StringAssert.StartsWith(TextureMatching.NoClearMatchReason, entry.reason);
+        }
+
+        // A name that clearly names a part wins over the folder the image lies in.
+        [Test] public void AStrongNameWinsOverTheFolder()
+        {
+            string root = "Assets/MyAvatarNameOverFolder-" + System.Guid.NewGuid().ToString("N").Substring(0, 8);
+            TextureImport.EnsureFolder(root + "/textures"); folders.Add(root);
+            var avatar = Avatar(("BodyMatt", "Body_BaseMap"), ("MiscMatt", "Misc_BaseMap"));
+            var hairRoot = new GameObject("Spiky hair"); hairRoot.transform.SetParent(avatar.transform, false);
+            var mesh = Triangle();
+            UnityEditor.AssetDatabase.CreateAsset(mesh, root + "/Hair mesh.asset");
+            hairRoot.AddComponent<MeshFilter>().sharedMesh = mesh;
+            var hair = new Material(Shader.Find("Standard")) { name = "Material.008" };
+            UnityEditor.AssetDatabase.CreateAsset(hair, root + "/Material.008.mat");
+            hairRoot.AddComponent<MeshRenderer>().sharedMaterial = hair;
+            var entry = Imported(root + "/textures/Body_BaseColor.png", "color");
+            TextureMatching.Match(new List<TextureEntry> { entry }, TextureMatching.Slots(avatar), new Dictionary<Texture2D, TextureStats>(), new Dictionary<string, List<TextureMemory.Slot>>());
+            Assert.AreEqual("BodyMatt", entry.material ? entry.material.name : entry.reason);
+        }
+
+        // Camera and editor names ("IMG_0398", "DSC_0042", "Untitled-1") name no material: the reason says the name does not
+        // say where the image goes, not that a material "Img.398" is missing.
+        [Test] public void CameraNamesSayNothing([Values("IMG_0398.jpg", "DSC_0042.JPG", "Untitled-1.png", "New Layer copy.png")] string file)
+        {
+            var avatar = Avatar(("BodyMatt", "Body_BaseMap"), ("MiscMatt", "Misc_BaseMap"));
+            var entry = TextureEntry(file, TextureMatching.FileRole(file));
+            TextureMatching.Match(new List<TextureEntry> { entry }, TextureMatching.Slots(avatar), new Dictionary<Texture2D, TextureStats>(), new Dictionary<string, List<TextureMemory.Slot>>());
+            Assert.IsNull(entry.material);
+            StringAssert.Contains("Its name does not say where it goes.", entry.reason);
+            StringAssert.DoesNotContain("Made for a material", entry.reason);
+        }
+
+        // The drop field tells the files left to place apart: those with a likely slot to confirm, and those to choose.
+        [Test] public void TheStatusSaysWhatIsLeftToDo()
+        {
+            Assert.AreEqual("5 have a likely slot to confirm, 3 need one chosen below", MyAvatarEditor.Waiting(8, 5));
+            Assert.AreEqual("choose a slot for each below", MyAvatarEditor.Waiting(3, 0));
+            Assert.AreEqual("each has a likely slot below to confirm", MyAvatarEditor.Waiting(2, 2));
+            Assert.AreEqual("its likely slot is below to confirm", MyAvatarEditor.Waiting(1, 1));
+        }
+
+        // An image file in the project, imported, as a drop of it gives it.
+        private TextureEntry Imported(string path, string role)
+        {
+            var image = new Texture2D(4, 4);
+            System.IO.File.WriteAllBytes(path, image.EncodeToPNG());
+            Object.DestroyImmediate(image);
+            UnityEditor.AssetDatabase.ImportAsset(path, UnityEditor.ImportAssetOptions.ForceSynchronousImport);
+            return new TextureEntry { texture = UnityEditor.AssetDatabase.LoadAssetAtPath<Texture2D>(path), fileName = System.IO.Path.GetFileName(path), role = role, sourceKey = TextureMemory.SourceKey(path) };
+        }
+
+        private static Mesh Triangle()
+        {
+            var mesh = new Mesh();
+            mesh.SetVertices(new List<Vector3> { Vector3.zero, Vector3.up, Vector3.right });
+            mesh.SetUVs(0, new List<Vector2> { Vector2.zero, Vector2.up, Vector2.right });
+            mesh.SetTriangles(new[] { 0, 1, 2 }, 0);
+            return mesh;
+        }
+
         private static object Get(object value, string name) => value.GetType().GetProperty(name).GetValue(value);
 
         // Distinct three-letter names ("baa", "bab"...): no name is a prefix of another.

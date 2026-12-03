@@ -39,7 +39,7 @@ namespace Orbiters.MyAvatar.Editor
             public AccessoryImport.Drop drop = new AccessoryImport.Drop();
             /// <summary>The reviewed packages, imported in order from <see cref="nextPackage"/>.</summary>
             public List<AccessoryImport.Package> imports = new List<AccessoryImport.Package>();
-            /// <summary>GUIDs of the prefabs and models the packages bring: found wherever Unity puts them.</summary>
+            /// <summary>GUIDs of the prefabs, models and setup scenes the packages bring: found wherever Unity puts them.</summary>
             public List<string> guids = new List<string>();
             /// <summary>GUIDs of the textures the packages bring: the drop's textures when it brings nothing to put on.</summary>
             public List<string> imageGuids = new List<string>();
@@ -48,6 +48,8 @@ namespace Orbiters.MyAvatar.Editor
             public List<string> dropped = new List<string>();
             /// <summary>The drop's outcome, written once the drop really ends (<see cref="DropLog"/>).</summary>
             public DropRecord record;
+            /// <summary>Items of this drop put on so far: kept when its choice ends (<see cref="AccessoryImport.ReleaseCopies"/>).</summary>
+            public List<string> added = new List<string>();
         }
 
         [Serializable] private sealed class Jobs { public List<Job> list = new List<Job>(); }
@@ -107,11 +109,12 @@ namespace Orbiters.MyAvatar.Editor
                 if (!await ReviewPackagesAsync(avatar, job, progress, cancellation)) { AccessoryImport.DeleteStaging(folder); return new List<Outcome>(); }
                 cancellation.ThrowIfCancellationRequested();
                 job.drop.assets.AddRange(AccessoryImport.CopyModels(job.drop, job.batch));
+                job.drop.assets.AddRange(AccessoryScenes.CopyScenes(job.drop, job.batch));
                 return await RunAsync(avatar, job, progress, cancellation);
             }
             catch (Exception ex)
             {
-                AccessoryImport.DeleteStaging(folder); AccessoryImport.ReleaseCopies(job.batch);
+                AccessoryImport.DeleteStaging(folder); AccessoryImport.ReleaseCopies(job.batch, job.added);
                 job.record.reason = ex is OperationCanceledException ? "cancelled" : "accessory-failed";
                 DropLog.Write(job.record);
                 throw;
@@ -139,7 +142,7 @@ namespace Orbiters.MyAvatar.Editor
             string declined = Consent(reviews);
             if (declined != null) { Status(avatar, declined, false, Notes(job)); End(job, "declined"); return false; }
             // A drop that puts nothing on: its texture packs bring only the textures it will use, the rest is never imported.
-            if (job.drop.assets.Count == 0 && job.drop.models.Count == 0 && reviews.All(r => r.guids.Count == 0) && reviews.Any(r => r.texturesOnly))
+            if (job.drop.assets.Count == 0 && job.drop.models.Count == 0 && job.drop.scenes.Count == 0 && reviews.All(r => r.guids.Count == 0) && reviews.Any(r => r.texturesOnly))
             {
                 var namesPart = TextureMatching.NamesPart(TextureMatching.Slots(avatar));
                 foreach (var review in reviews) await AccessoryImport.KeepTexturesAsync(review, job.drop, namesPart, cancellation);
@@ -297,7 +300,7 @@ namespace Orbiters.MyAvatar.Editor
         {
             var job = Pending(avatar);
             avatar.accessoryChoice = null; Dirty(avatar);
-            if (job != null) { Release(avatar, job.drop.staging); AccessoryImport.ReleaseCopies(job.batch); End(job, "choice-dismissed"); }
+            if (job != null) { Release(avatar, job.drop.staging); AccessoryImport.ReleaseCopies(job.batch, job.added); End(job, "choice-dismissed"); }
             Changed?.Invoke(avatar);
         }
 
@@ -317,7 +320,7 @@ namespace Orbiters.MyAvatar.Editor
             avatar = job.avatar, instance = job.instance, batch = job.batch, hand = job.hand, pick = job.pick, options = job.options,
             drop = new AccessoryImport.Drop { assets = choice.all.Select(c => c.path).ToList(), images = job.drop.images, docs = job.drop.docs, refused = job.drop.refused,
                 sources = job.drop.sources, others = job.drop.others, notes = job.drop.notes, links = job.drop.links, staging = job.drop.staging },
-            record = job.record,
+            record = job.record, added = job.added,
         });
 
         // One job per avatar at a time; drops on other avatars run on their own.
@@ -376,9 +379,16 @@ namespace Orbiters.MyAvatar.Editor
         private static List<Outcome> InstallAll(MyAvatar avatar, Job job, Action<float, string> progress)
         {
             var outcomes = new List<Outcome>();
-            if (!avatar) { AccessoryImport.ReleaseCopies(job.batch); return outcomes; }
-            // Only the prefabs and models of the packages were kept: few paths to look up.
+            if (!avatar) { AccessoryImport.ReleaseCopies(job.batch, job.added); return outcomes; }
+            // Only the prefabs, models and setup scenes of the packages were kept: few paths to look up.
             var assets = job.drop.assets.Concat(job.guids.Select(AssetDatabase.GUIDToAssetPath).Where(p => !string.IsNullOrEmpty(p))).ToList();
+            // A setup scene offers what it holds, as prefabs in the drop's folder: a choice waiting on them keeps those.
+            if (assets.Any(AccessoryScenes.IsScene))
+            {
+                progress(.7f, "Reading the setup scene…");
+                assets = AccessoryScenes.Expand(assets, AccessoryImport.Folder + "/" + job.batch, OwnModels(avatar), job.drop.notes);
+                if (job.record != null) job.record.route = AccessoryScenes.Route;
+            }
             var notes = Notes(job);
             // VRCLens comes with its own setup: My Avatar runs it rather than placing one of its prefabs.
             string lens = VrcLens.SetupPrefab(assets);
@@ -386,7 +396,7 @@ namespace Orbiters.MyAvatar.Editor
             {
                 progress(.85f, "Setting up VRCLens…");
                 Release(avatar, job.drop.staging);
-                AccessoryImport.ReleaseCopies(job.batch);
+                AccessoryImport.ReleaseCopies(job.batch, job.added);
                 VrcLens.Install(avatar, lens, notes);
                 End(job, "none", 1);
                 return outcomes;
@@ -404,7 +414,7 @@ namespace Orbiters.MyAvatar.Editor
                 if (job.drop.images.Count > 0 && job.record != null) job.record.ignored = Ignored(job.drop);
                 if (job.drop.images.Count > 0) outcomes.Add(new Outcome { docs = job.drop.docs, images = job.drop.images, staging = job.drop.staging, record = job.record, textureNote = TextureNote(job.drop) });
                 else { Release(avatar, job.drop.staging); End(job, "nothing-to-put-on"); }
-                AccessoryImport.ReleaseCopies(job.batch);
+                AccessoryImport.ReleaseCopies(job.batch, job.added);
                 return outcomes;
             }
             if (choice.NeedsHand && string.IsNullOrEmpty(job.hand))
@@ -439,10 +449,13 @@ namespace Orbiters.MyAvatar.Editor
                 outcome.staging = job.drop.staging;
                 outcomes.Add(outcome);
             }
+            // What was put on, and what a note offers to put on again ("Replace", "Add another"), stay when the choice ends.
+            job.added.AddRange(outcomes.Where(o => o.candidate != null).Select(o => o.candidate.path)
+                .Concat(notes.Where(n => !string.IsNullOrEmpty(n.duplicate)).Select(n => n.duplicate)).Except(job.added).ToList());
             // Without images to apply nothing reads the opened archives any more.
             if (outcomes.Count == 0 || job.drop.images.Count == 0) Release(avatar, job.drop.staging);
             // No choice left from this drop: the models it copied that were not put on go.
-            if (Pending(avatar)?.batch != job.batch) AccessoryImport.ReleaseCopies(job.batch);
+            if (Pending(avatar)?.batch != job.batch) AccessoryImport.ReleaseCopies(job.batch, job.added);
             // Variants left out: not the items still offered for a later pick.
             int leftOut = choice.all.Count(c => !chosen.Contains(c) && (job.pick == AllOptions || !job.options.Contains(c.path)));
             Status(avatar, Summary(outcomes, leftOut), notes.Any(n => n.warning), notes);
@@ -451,7 +464,7 @@ namespace Orbiters.MyAvatar.Editor
             var waiting = Pending(avatar);
             if (waiting?.batch == job.batch && job.record != null)
             {
-                waiting.record = job.record; waiting.record.applied += added;
+                waiting.record = job.record; waiting.record.applied += added; waiting.added = job.added;
                 avatar.accessoryChoice = JsonUtility.ToJson(waiting); Dirty(avatar);
             }
             else End(job, "none", added);
@@ -537,7 +550,9 @@ namespace Orbiters.MyAvatar.Editor
                 .FirstOrDefault(a => a.source == guid && a.variant == candidate.path || origin != null && AccessoryCandidates.Origin(a.gameObject) == origin);
             if (existing != null)
             {
-                notes.Add(new MyAvatar.AccessoryNote { target = existing.gameObject, accessory = existing, text = candidate.name + " is already on this avatar.", duplicate = candidate.path });
+                // An item read again from a setup scene is offered again as the copy already worn: the new one is not kept.
+                string again = AccessoryScenes.Saved(candidate.path) && !string.IsNullOrEmpty(existing.variant) && AssetDatabase.LoadAssetAtPath<GameObject>(existing.variant) ? existing.variant : candidate.path;
+                notes.Add(new MyAvatar.AccessoryNote { target = existing.gameObject, accessory = existing, text = candidate.name + " is already on this avatar.", duplicate = again });
                 return null;
             }
             // Put on by hand before: the very same prefab is taken over (no second copy); another prefab of the same model
@@ -735,7 +750,7 @@ namespace Orbiters.MyAvatar.Editor
             }
             if (!avatar)
             {
-                Forget(job); AccessoryImport.DeleteStaging(job.drop.staging); AccessoryImport.ReleaseCopies(job.batch);
+                Forget(job); AccessoryImport.DeleteStaging(job.drop.staging); AccessoryImport.ReleaseCopies(job.batch, job.added);
                 Debug.LogWarning("My Avatar could not find the avatar it was adding " + items +
                     " to. The package was imported, but nothing was put on: drop it again on the avatar.");
                 return;
@@ -746,7 +761,7 @@ namespace Orbiters.MyAvatar.Editor
                 var outcomes = await Locked(avatar, () => RunAsync(avatar, job, (_, __) => { }, CancellationToken.None));
                 if (outcomes.Count > 0 && avatar) { AccessoryFollowUps.Save(avatar, outcomes); Changed?.Invoke(avatar); }
             }
-            catch (Exception ex) { AccessoryImport.DeleteStaging(job.drop.staging); AccessoryImport.ReleaseCopies(job.batch); Status(avatar, ex.Message, true, null); }
+            catch (Exception ex) { AccessoryImport.DeleteStaging(job.drop.staging); AccessoryImport.ReleaseCopies(job.batch, job.added); Status(avatar, ex.Message, true, null); }
         }
     }
 }

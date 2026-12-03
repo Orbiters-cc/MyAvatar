@@ -182,14 +182,15 @@ namespace Orbiters.MyAvatar.Editor
 
         /// <summary>
         /// Sends the drop's event once (a record already written is not sent again) and returns its line, null when not sent.
-        /// Route: "textures", "accessory", or "accessory, then textures" (an archive or package that held only textures).
+        /// Route: "textures", "accessory", "accessory, then textures" (an archive or package that held only textures), or
+        /// "accessory, from a setup scene" (<see cref="AccessoryScenes.Route"/>).
         /// Applied: textures placed, or items put on; unmatched: textures left to place by hand; ignored: files left out.
         /// </summary>
         internal static string Write(DropRecord record)
         {
             if (record == null || record.written || string.IsNullOrEmpty(record.census)) return null;
             record.written = true;
-            string route = record.route == "textures" || record.route == "accessory" || record.route == "accessory, then textures" ? record.route : "other";
+            string route = record.route == "textures" || record.route == "accessory" || record.route == "accessory, then textures" || record.route == AccessoryScenes.Route ? record.route : "other";
             string reason = Reasons.Contains(record.reason ?? "none") ? record.reason ?? "none" : "other";
             string line = $"[My Avatar] Drop: {record.census} · route: {route} · {record.applied} applied, {record.unmatched} unmatched, {record.ignored} ignored · reason: {reason}";
             // An event of My Avatar's diagnostics: in the trail of later reports, and sent on its own while sharing is on.

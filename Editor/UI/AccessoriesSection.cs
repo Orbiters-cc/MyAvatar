@@ -390,7 +390,8 @@ namespace Orbiters.MyAvatar.Editor
             bool together = addons.Count > 0 && addons.Count < options.Count;
             string Names(IEnumerable<(string label, string value)> items, string separator) => string.Join(separator, items.Select(o => OptionName(o.value, o.label)));
             Title(together ? $"{Names(addons, " and ")} look{(addons.Count == 1 ? "s" : "")} like an add-on of {Names(options.Except(addons), " or ")}: add them together, or pick."
-                : $"This drop holds {options.Count} different items: choose what to add. The others stay here until you are done.");
+                : options.Count == 1 ? $"One more item of this drop: add it, or choose Done to leave it out."
+                                    : $"This drop holds {options.Count} different items: choose what to add. The others stay here until you are done.");
             var cards = new VisualElement(); cards.AddToClassList("accessory-choice__cards"); choice.Add(cards);
             // As wide as the field allows, same margins left and right, like MCB's asset gallery; the picture stays square.
             CardGrid.Attach(cards, 112f, 8f, (card, width) =>
@@ -413,7 +414,8 @@ namespace Orbiters.MyAvatar.Editor
             var actions = new VisualElement(); actions.AddToClassList("accessory-choice__actions"); choice.Add(actions);
             var all = Small(options.Count == 2 ? "Add both" : "Add all", () => { choice.style.display = DisplayStyle.None; _ = host.Run(() => Choose(AccessoryService.AllOptions)); });
             if (together) all.AddToClassList("mcb-button--primary");
-            actions.Add(all);
+            // One item left: its own Add is the way to add it.
+            if (options.Count > 1) actions.Add(all);
             actions.Add(Small("Done", () => AccessoryService.DismissChoice(avatar)));
         }
 

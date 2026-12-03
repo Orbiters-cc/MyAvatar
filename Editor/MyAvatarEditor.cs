@@ -429,9 +429,22 @@ namespace Orbiters.MyAvatar.Editor
             string on = materials.Count == 0 ? "" : materials.Count <= 3 ? " on " + TextureImport.Join(materials) : $" on {materials.Count} materials";
             string done = $"{placed} texture{(placed == 1 ? "" : "s")} placed{on}";
             if (pending == 0) return placed == 0 ? "No texture placed" : done;
-            string choose = pending == 1 ? "choose its slot below" : "choose a slot for each below";
-            if (placed == 0) return (pending == 1 ? "This texture could not be placed from its name" : $"None of the {pending} textures could be placed from their names") + ": " + choose;
-            return $"{done} · {pending} could not be placed: {choose}";
+            if (placed == 0) return (pending == 1 ? "This texture was not placed" : $"None of the {pending} textures was placed") + ": " + Waiting(pending, Likely());
+            return $"{done} · {pending} not placed: {Waiting(pending, Likely())}";
+        }
+
+        // Files left to place that have a likely slot (listed under their material) to confirm.
+        private int Likely() => avatar.textures.Where(t => !t.applied && !t.dismissed).GroupBy(TextureMemory.Identity)
+            .Count(g => !avatar.textures.Any(t => t.applied && TextureMemory.Identity(t) == g.Key) && g.Any(t => MyAvatarResults.Target(t) != null));
+
+        /// <summary>What the files left to place wait for: "5 have a likely slot to confirm, 3 need one chosen below".</summary>
+        internal static string Waiting(int pending, int likely)
+        {
+            int rest = pending - likely;
+            if (pending == 1) return likely == 1 ? "its likely slot is below to confirm" : "choose its slot below";
+            if (rest == 0) return "each has a likely slot below to confirm";
+            if (likely == 0) return "choose a slot for each below";
+            return $"{likely} {(likely == 1 ? "has" : "have")} a likely slot to confirm, {rest} {(rest == 1 ? "needs" : "need")} one chosen below";
         }
 
         private void RefreshResults()

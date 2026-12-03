@@ -48,6 +48,8 @@ namespace Orbiters.MyAvatar.Editor.Tests
             AssertSameSlots(TextureMatchingReference.Slots(avatar, includeAll), TextureMatching.Slots(avatar, includeAll));
         }
 
+        private const string NamelessSentence = " Its name does not say where it goes.";
+
         [Test] public void MatchesAreTheSameAsBefore([Values(0, 1, 2, 3, 4)] int drop)
         {
             var avatar = Avatar();
@@ -73,7 +75,16 @@ namespace Orbiters.MyAvatar.Editor.Tests
                 Assert.AreSame(before[i].material, now[i].material, what);
                 Assert.AreEqual(before[i].property, now[i].property, what);
                 Assert.AreEqual(before[i].confidence, now[i].confidence, what);
-                Assert.AreEqual(before[i].reason, now[i].reason, what);
+                // Deliberate difference "NamelessSaysSo": a file left without a clear match whose name says nothing of a part
+                // ("Height_4", "Normal") says so in its reason.
+                string reason = now[i].reason;
+                if (reason != null && reason.StartsWith(TextureMatching.NoClearMatchReason, System.StringComparison.Ordinal) && TextureMatching.Nameless(now[i].fileName))
+                    reason = reason.Replace(NamelessSentence, "");
+                Assert.AreEqual(before[i].reason, reason, what);
+                // Deliberate difference "NoLeadNoGuess": without a clear match, a material is suggested only when the evidence
+                // points at it more than at any other; the reference suggested its first candidate even with none.
+                if (now[i].suggestedMaterialName == null && before[i].suggestedMaterialName != null && (before[i].reason ?? "").StartsWith(TextureMatching.NoClearMatchReason, System.StringComparison.Ordinal))
+                    continue;
                 Assert.AreEqual(before[i].suggestedMaterialName, now[i].suggestedMaterialName, what);
                 Assert.AreEqual(before[i].suggestedProperty, now[i].suggestedProperty, what);
             }
