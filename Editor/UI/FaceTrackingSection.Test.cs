@@ -29,7 +29,7 @@ namespace Orbiters.MyAvatar.Editor
 
         private VisualElement stage, overlay, overlayCard, connectBody, notice;
         private Image image;
-        private Label statusTag, rateTag, overlayTitle, overlayText, statusText, hint, noticeText, sourceAside, stageHint;
+        private Label statusTag, rateTag, overlayTitle, overlayText, statusText, hint, noticeText, sourceAside, stageHint, valuesAside;
         private double liveSince = -1;
         private VisualElement statusDot, statusRowDot, progressFill, progressShimmer, pulse;
         private SegmentedControl sourceControl;
@@ -136,8 +136,12 @@ namespace Orbiters.MyAvatar.Editor
             var values = new VisualElement(); values.AddToClassList("ft-card"); live.Add(values);
             var valuesHeader = new VisualElement(); valuesHeader.AddToClassList("ft-card__header"); values.Add(valuesHeader);
             var valuesTitle = new Label("What VRChat receives"); valuesTitle.AddToClassList("ft-card__title"); valuesHeader.Add(valuesTitle);
-            var valuesAside = new Label("VRCFaceTracking’s v2 parameters"); valuesAside.AddToClassList("ft-card__aside"); valuesHeader.Add(valuesAside);
-            valuesAside.tooltip = "Computed like VRCFaceTracking from the phone's data. Faded: not on this avatar, or a feature others don't see.";
+            bool nativeMode = Marker != null && Marker.mode == FaceTrackingMode.Native;
+            valuesAside = new Label(nativeMode ? "Native Unified Expressions (0 synced bits)" : "VRCFaceTracking’s v2 parameters");
+            valuesAside.AddToClassList("ft-card__aside"); valuesHeader.Add(valuesAside);
+            valuesAside.tooltip = nativeMode
+                ? "Evaluated directly through VRChat's native face tracking sets and expressions (0 custom synced parameters)."
+                : "Computed like VRCFaceTracking from the phone's data. Faded: not on this avatar, or a feature others don't see.";
             var grid = new VisualElement(); grid.AddToClassList("ft-meters"); values.Add(grid);
             foreach (var (groupTitle, rows) in MeterGroups)
             {
@@ -386,8 +390,16 @@ namespace Orbiters.MyAvatar.Editor
             {
                 var function = Vrcft.Parameter(meter.V2, out _);
                 float value = test.HasFace && function != null ? function(test.Face) : meter.V2.StartsWith("EyeLid") ? .75f : 0f;
-                var feature = FaceTrackingFeatureSet.FeatureOf("v2/" + meter.V2);
-                bool on = test.Drives(meter.V2) && (effective & feature) != 0;
+                bool on;
+                if (test.IsNative)
+                {
+                    on = test.Drives(meter.V2);
+                }
+                else
+                {
+                    var feature = FaceTrackingFeatureSet.FeatureOf("v2/" + meter.V2);
+                    on = test.Drives(meter.V2) && (effective & feature) != 0;
+                }
                 meter.Set(value, on);
             }
         }

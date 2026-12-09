@@ -47,10 +47,15 @@ namespace Orbiters.MyAvatar.Editor.FaceTracking
         public int Width = 480, Height = 300;
         public FaceTrackingFeatures Features { get; private set; } = FaceTrackingFeatures.All;
         public FaceTrackingSmoothing Smoothing { get; private set; } = FaceTrackingSmoothing.Balanced;
+        /// <summary>Whether the running test is evaluating VRChat native face tracking instead of the legacy FX template.</summary>
+        public bool IsNative => Build != null && Build.IsNative;
         /// <summary>The parameters VRCFaceTracking drives on this avatar that the chosen features keep.</summary>
         public int Driven { get; private set; }
 
         private FaceTrackingTestRig rig;
+#if MYAVATAR_VRCSDK_3_10_6_OR_NEWER
+        private FaceTrackingNativeEvaluator nativeEvaluator;
+#endif
         private readonly Stopwatch clock = Stopwatch.StartNew();
         private readonly HashSet<object> viewers = new HashSet<object>();
         private double lastFrame, lastCheck, simulatorStart, unwatched = -1;
@@ -152,8 +157,23 @@ namespace Orbiters.MyAvatar.Editor.FaceTracking
         public void Apply(MyAvatarFaceTracking marker)
         {
             if (marker == null) return;
-            bool smoothing = marker.smoothing != Smoothing;
             settingsAt = Now;
+            if (IsNative)
+            {
+                if (marker.mode != FaceTrackingMode.Native) { Rebuild(); return; }
+                Build.RefreshNativePreview(marker);
+#if MYAVATAR_VRCSDK_3_10_6_OR_NEWER
+                if (Build.Descriptor != null)
+                {
+                    nativeEvaluator = new FaceTrackingNativeEvaluator(Build.Descriptor);
+                    if (HasFace) { nativeEvaluator.Evaluate(Face); Render(0f); }
+                }
+#endif
+                Changed?.Invoke();
+                return;
+            }
+            if (marker.mode == FaceTrackingMode.Native) { Rebuild(); return; }
+            bool smoothing = marker.smoothing != Smoothing;
             Features = marker.synced;
             Smoothing = marker.smoothing;
             if (Build != null && Build.Done && Build.Expressive != marker.expressiveMouth) { Rebuild(); return; }
@@ -190,12 +210,18 @@ namespace Orbiters.MyAvatar.Editor.FaceTracking
 
         private void Ready()
         {
-            // The expressive mouth changed while this build ran: only a new build shows it.
+            // The expressive mouth changed while this build ran: only a new build shows it (legacy only; native updates live).
             var marker = Marker;
-            if (marker != null && Build.Expressive != marker.expressiveMouth) { Rebuild(); return; }
+            if (!IsNative && marker != null && Build.Expressive != marker.expressiveMouth) { Rebuild(); return; }
             try
             {
-                CreateRig();
+                if (IsNative)
+                {
+#if MYAVATAR_VRCSDK_3_10_6_OR_NEWER
+                    nativeEvaluator = new FaceTrackingNativeEvaluator(Build.Descriptor);
+#endif
+                }
+                else CreateRig();
                 Stage = new FaceTrackingStage(Build.Scene, Build.Copy, Build.Descriptor);
             }
             catch (Exception ex)
@@ -283,13 +309,32 @@ namespace Orbiters.MyAvatar.Editor.FaceTracking
             Vrcft.From(Frame, Face);
             // The module stays active once it started: VRCFaceTracking keeps the last values when the phone pauses.
             eyesActive = lipActive = true;
-            rig.Vrcft.Compute(Face, eyesActive, lipActive, rig.Set, name => FaceTrackingFeatureSet.Kept(name, Features));
+            if (IsNative)
+            {
+#if MYAVATAR_VRCSDK_3_10_6_OR_NEWER
+                nativeEvaluator?.Evaluate(Face);
+#endif
+            }
+            else if (rig != null)
+            {
+                rig.Vrcft.Compute(Face, eyesActive, lipActive, rig.Set, name => FaceTrackingFeatureSet.Kept(name, Features));
+            }
         }
 
         private void Render(float seconds)
         {
-            if (rig == null || Stage == null) return;
-            rig.Evaluate(seconds);
+            if (Stage == null) return;
+            if (IsNative)
+            {
+#if MYAVATAR_VRCSDK_3_10_6_OR_NEWER
+                if (nativeEvaluator == null) return;
+#endif
+            }
+            else
+            {
+                if (rig == null) return;
+                rig.Evaluate(seconds);
+            }
             Stage.Render(Width, Height);
             double now = Now;
             shown.Enqueue(now);
@@ -313,6 +358,16 @@ namespace Orbiters.MyAvatar.Editor.FaceTracking
         /// <summary>The avatar has a parameter VRCFaceTracking drives for this "v2/" name (float or binary).</summary>
         public bool Drives(string v2)
         {
+            if (IsNative)
+            {
+#if MYAVATAR_VRCSDK_3_10_6_OR_NEWER
+                if (Build?.Descriptor == null) return false;
+                if (Build.Descriptor.useAllTrackingKeys) return true;
+                return v2.StartsWith("EyeLid", StringComparison.Ordinal) || v2.StartsWith("EyeLeft", StringComparison.Ordinal) || v2 == "EyeY";
+#else
+                return false;
+#endif
+            }
             if (rig == null) return false;
             if (drives.TryGetValue(v2, out bool known)) return known;
             return drives[v2] = rig.Vrcft.Names.Any(n => n.EndsWith("v2/" + v2, StringComparison.Ordinal) ||
@@ -325,6 +380,9 @@ namespace Orbiters.MyAvatar.Editor.FaceTracking
         private void DisposeView()
         {
             rig?.Dispose(); rig = null;
+#if MYAVATAR_VRCSDK_3_10_6_OR_NEWER
+            nativeEvaluator = null;
+#endif
             Stage?.Dispose(); Stage = null;
         }
 

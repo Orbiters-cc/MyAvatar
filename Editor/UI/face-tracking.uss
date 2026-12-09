@@ -174,3 +174,47 @@
 .gogo-variant__icon { width: 40px; height: 40px; margin-bottom: 6px; opacity: 0.85; }
 .ft-tracker--on .gogo-variant__icon, .ft-tracker:hover .gogo-variant__icon { opacity: 1; }
 .ft-bits.gogo-variant__bits { margin: 7px 0 0 0; }
+
+/* ---- Native face tracking: pills, legacy secondary strip, migration confirmation, sliders, advanced fold ---- */
+.ft-pill { height: 22px; margin: 0 6px 0 0; padding: 0 9px; border-radius: 11px; font-size: 10px; -unity-font-style: bold; -unity-text-align: middle-center; }
+.ft-pill--native { background-color: rgba(0, 218, 109, 0.14); color: #00DA6D; }
+.ft-pill--bits { background-color: rgba(138, 125, 255, 0.16); color: #b9b1ff; }
+.ft-pill--warn { background-color: rgba(255, 176, 32, 0.16); color: #ffb020; }
+
+.ft-legacy-alt { margin-top: 12px; padding-top: 10px; border-top-width: 1px; border-color: rgba(255, 255, 255, 0.06); }
+.ft-legacy-alt__row { flex-direction: row; flex-wrap: wrap; align-items: center; }
+.mcb-button.ft-secondary { height: 24px; min-height: 24px; margin: 0 8px 0 0; padding: 0 10px; border-radius: 12px; background-color: rgba(255, 255, 255, 0.05); color: #b8b8b8; font-size: 10px; -unity-font-style: normal; }
+.mcb-button.ft-secondary:hover { background-color: rgba(255, 255, 255, 0.11); color: #ffffff; }
+.ft-legacy-alt__warn { flex-grow: 1; flex-shrink: 1; margin: 4px 0 0 0; padding: 0; font-size: 10px; color: #ffb020; white-space: normal; }
+
+.ft-banner { margin-top: 10px; padding: 9px 11px; border-radius: 12px; background-color: rgba(255, 176, 32, 0.10); border-width: 1px; border-color: rgba(255, 176, 32, 0.25); }
+.ft-banner__text { margin: 0; padding: 0; font-size: 11px; color: #ffcf73; white-space: normal; }
+
+.ft-migrate { margin-bottom: 10px; padding: 14px; border-radius: 16px; background-color: #23252b; border-width: 1px; border-color: rgba(255, 176, 32, 0.28); }
+.ft-migrate__title { margin: 0; padding: 0; font-size: 13px; color: #ffffff; -unity-font-style: bold; }
+.ft-migrate__summary { margin: 5px 0 0 0; padding: 0; font-size: 11px; color: #cfcfcf; white-space: normal; }
+.ft-migrate__list { margin: 8px 0 0 0; padding: 8px 10px; border-radius: 10px; background-color: #1b1d22; }
+.ft-migrate__item { margin: 2px 0; padding: 0; font-size: 11px; color: #d6d6d6; white-space: normal; }
+.ft-migrate__actions { flex-direction: row; flex-wrap: wrap; align-items: center; margin-top: 12px; }
+
+.ft-slider-row { flex-direction: row; align-items: center; margin-top: 6px; padding: 6px 10px; border-radius: 12px; background-color: #2a2a2a; }
+.ft-slider-row__label { width: 106px; flex-shrink: 0; margin: 0 8px 0 0; padding: 0; font-size: 11px; color: #d9d9d9; }
+.ft-slider-row__slider { flex-grow: 1; margin: 0; }
+.ft-slider-row__value { width: 42px; flex-shrink: 0; margin: 0 0 0 8px; padding: 0; font-size: 11px; color: #ffffff; -unity-font-style: bold; -unity-text-align: middle-right; }
+
+.ft-adv { margin-top: 12px; border-top-width: 1px; border-color: rgba(255, 255, 255, 0.06); }
+.ft-adv__group { margin-top: 12px; padding: 10px 12px; border-radius: 12px; background-color: #22242a; }
+.ft-adv__group-title { margin: 0 0 6px 0; padding: 0; font-size: 10px; letter-spacing: 0.7px; color: #8f8f8f; -unity-font-style: bold; }
+.ft-adv__mesh-list { margin-top: 6px; }
+.ft-adv__mesh-row { flex-direction: row; align-items: center; min-height: 28px; margin-top: 3px; padding: 4px 8px 4px 10px; border-radius: 10px; background-color: #2a2a2a; }
+.ft-adv__mesh-name { flex-grow: 1; font-size: 11px; color: #e6e6e6; }
+.ft-adv__mesh-count { margin-right: 8px; font-size: 10px; color: #8f8f8f; }
+.ft-adv__actions { flex-direction: row; flex-wrap: wrap; margin-top: 8px; }
+
+.ft-perf { margin-top: 10px; padding: 10px 12px; border-radius: 12px; background-color: #1b1d22; }
+.ft-perf__row { flex-direction: row; flex-wrap: wrap; align-items: center; justify-content: space-between; }
+.ft-perf__title { margin: 0; padding: 0; font-size: 11px; color: #d6d6d6; -unity-font-style: bold; }
+.ft-perf__rank { height: 18px; padding: 0 8px; border-radius: 9px; font-size: 10px; -unity-font-style: bold; -unity-text-align: middle-center; background-color: rgba(0, 218, 109, 0.14); color: #00DA6D; }
+.ft-perf__rank.warn { background-color: rgba(255, 176, 32, 0.16); color: #ffb020; }
+.ft-perf__rank.bad { background-color: rgba(255, 107, 94, 0.18); color: #ff8c82; }
+.ft-perf__detail { margin: 4px 0 0 0; padding: 0; font-size: 10px; color: #8f8f8f; white-space: normal; }

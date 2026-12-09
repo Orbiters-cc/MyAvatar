@@ -41,6 +41,7 @@ namespace Orbiters.MyAvatar.Editor.FaceTracking
         /// <summary>The avatar as the build saw it (measured again once built).</summary>
         public string Signature { get; private set; }
         public readonly bool Expressive;
+        public readonly bool IsNative;
         public Scene Scene { get; private set; }
         public GameObject Copy { get; private set; }
         public VRCAvatarDescriptor Descriptor { get; private set; }
@@ -59,15 +60,22 @@ namespace Orbiters.MyAvatar.Editor.FaceTracking
         private string facePath;
         private int next;
 
-        private FaceTrackingTestBuild(GameObject source, MyAvatarFaceTracking marker, string signature, bool expressive)
+        private FaceTrackingTestBuild(GameObject source, MyAvatarFaceTracking marker, string signature, bool expressive, bool isNative)
         {
-            Source = source; this.marker = marker; Signature = signature; Expressive = expressive;
-            steps.Add(("Copying the face tracking template", Merge));
-            steps.Add(("My Avatar tunes the face", Tune));
-            foreach (var step in Callbacks()) steps.Add(("MCB links its corrective blendshapes", () =>
+            Source = source; this.marker = marker; Signature = signature; Expressive = expressive; IsNative = isNative;
+            if (isNative)
             {
-                if (!step.OnPreprocessAvatar(Copy)) throw new InvalidOperationException(step.GetType().Name + " stopped.");
-            }));
+                steps.Add(("Configuring native face tracking", ConfigureNative));
+            }
+            else
+            {
+                steps.Add(("Copying the face tracking template", Merge));
+                steps.Add(("My Avatar tunes the face", Tune));
+                foreach (var step in Callbacks()) steps.Add(("MCB links its corrective blendshapes", () =>
+                {
+                    if (!step.OnPreprocessAvatar(Copy)) throw new InvalidOperationException(step.GetType().Name + " stopped.");
+                }));
+            }
         }
 
         /// <summary>The cached build of <paramref name="source"/> when it is still the avatar as it is, else a new one started.</summary>
@@ -75,10 +83,12 @@ namespace Orbiters.MyAvatar.Editor.FaceTracking
         {
             string signature = SignatureOf(source);
             bool expressive = marker == null || marker.expressiveMouth;
-            if (cached != null && cached.Source == source && cached.Signature == signature && cached.Expressive == expressive && (cached.Usable || !cached.Done && cached.Error == null))
+            bool isNative = marker != null && marker.mode == FaceTrackingMode.Native;
+            if (cached != null && cached.Source == source && cached.Signature == signature && cached.IsNative == isNative &&
+                (isNative || cached.Expressive == expressive) && (cached.Usable || !cached.Done && cached.Error == null))
             { idleSince = -1; return cached; }
             Release();
-            cached = new FaceTrackingTestBuild(source, marker, signature, expressive);
+            cached = new FaceTrackingTestBuild(source, marker, signature, expressive, isNative);
             cached.Begin();
             return cached;
         }
@@ -86,7 +96,7 @@ namespace Orbiters.MyAvatar.Editor.FaceTracking
         /// <summary>A finished build of <paramref name="source"/> is kept (testing starts at once unless the avatar changed).</summary>
         internal static bool Kept(GameObject source) => cached != null && cached.Source == source && cached.Usable;
 
-        public bool Usable => Done && Error == null && Copy != null && Scene.IsValid() && Fx != null;
+        public bool Usable => Done && Error == null && Copy != null && Scene.IsValid() && (IsNative || Fx != null);
 
         public float Progress => Done ? 1f : steps.Count == 0 ? 0f : next / (float)(steps.Count + 1);
 
@@ -148,6 +158,49 @@ namespace Orbiters.MyAvatar.Editor.FaceTracking
         {
             Error = message;
             clock.Stop();
+        }
+
+        private void ConfigureNative()
+        {
+#if MYAVATAR_VRCSDK_3_10_6_OR_NEWER
+            var markerCopy = Copy.GetComponentInChildren<MyAvatarFaceTracking>(true);
+            if (markerCopy == null) throw new InvalidOperationException("the copy has no native face tracking setup");
+            FaceTrackingNativeBuild.BuildPreviewDescriptor(Descriptor, Copy.transform, markerCopy);
+#else
+            throw new InvalidOperationException(FaceTrackingNative.SdkRequirementMessage());
+#endif
+        }
+
+        /// <summary>Updates the preview copy's native descriptor immediately from <paramref name="liveMarker"/> (zero rebuild).</summary>
+        internal void RefreshNativePreview(MyAvatarFaceTracking liveMarker)
+        {
+#if MYAVATAR_VRCSDK_3_10_6_OR_NEWER
+            if (!IsNative || Descriptor == null || Copy == null || liveMarker == null) return;
+            var settings = FaceTrackingNative.ReadSettings(liveMarker.gameObject);
+            // Remap manual SkinnedMeshRenderer references from Source onto Copy by transform path.
+            if (settings.MeshMode == NativeMeshMode.Manual && Source != null)
+            {
+                var remapped = new List<SkinnedMeshRenderer>();
+                foreach (var srcMesh in settings.Meshes)
+                {
+                    if (srcMesh == null || !srcMesh.transform.IsChildOf(Source.transform)) continue;
+                    string path = AnimationUtility.CalculateTransformPath(srcMesh.transform, Source.transform);
+                    var found = string.IsNullOrEmpty(path) ? Copy.transform : Copy.transform.Find(path);
+                    var smr = found != null ? found.GetComponent<SkinnedMeshRenderer>() : null;
+                    if (smr != null) remapped.Add(smr);
+                }
+                settings.Meshes = remapped;
+            }
+            var markerCopy = Copy.GetComponentInChildren<MyAvatarFaceTracking>(true);
+            if (markerCopy != null)
+            {
+                markerCopy.expressiveMouth = liveMarker.expressiveMouth;
+                markerCopy.trackingStrength = liveMarker.trackingStrength;
+                markerCopy.guardAvatarAnimations = liveMarker.guardAvatarAnimations;
+                markerCopy.pupilEmulation = liveMarker.pupilEmulation;
+            }
+            FaceTrackingNativeBuild.BuildPreviewDescriptor(Descriptor, Copy.transform, markerCopy ?? liveMarker, settings);
+#endif
         }
 
         // ---- The template, merged as VRCFury merges it ----
