@@ -63,6 +63,37 @@ namespace Orbiters.MyAvatar.Editor.FaceTracking
                  tracked.Contains(binding.propertyName.Substring(11)));
         }
 
+        // Native FT equivalent of Quiet: wraps ear/accessory gesture states that move the jaw, tongue, their PhysBones,
+        // or tracked mouth shapes in a 1D blend tree driven by non-synced MyAvatarFT/LipQuiet (0 synced bits).
+        private static int QuietNative(FxLayers fx, Plan plan, HashSet<string> tracked, HashSet<AnimatorStateMachine> resting)
+        {
+            var parts = MouthParts.Of(plan.Root);
+            int count = 0;
+            bool Mouth(EditorCurveBinding b) => parts.Moves(b, plan.FacePath, tracked);
+            foreach (var layer in fx.Layers)
+            {
+                var machine = layer.Machine;
+                if (machine == null || resting.Contains(machine) || layer.Tracking || !Gestures(layer)) continue;
+                if (layer.Name.StartsWith("Pawlygon FT", StringComparison.Ordinal)) continue;
+                var quiet = new Dictionary<Motion, Motion>();
+                foreach (var state in layer.States)
+                {
+                    if (state.motion == null || state.motion.name.EndsWith(QuietMouth, StringComparison.Ordinal)) continue;
+                    if (!quiet.TryGetValue(state.motion, out var wrapped))
+                    {
+                        var without = Without(fx.Controller, state.motion, Mouth, new Dictionary<Motion, Motion>());
+                        wrapped = without == state.motion ? state.motion
+                            : Keep(fx.Controller, Tree(state.motion.name + QuietMouth, FaceTrackingNativeBuild.NativeLipQuiet, (0f, state.motion), (1f, without)));
+                        quiet[state.motion] = wrapped;
+                    }
+                    if (wrapped == state.motion) continue;
+                    state.motion = wrapped;
+                    count++;
+                }
+            }
+            return count;
+        }
+
         // Every hand-gesture layer not resting while tracked: states moving the mouth get it only while lip tracking is off.
         // The quiet version is blended in, and a blend tree writes what one child moves and the other doesn't at its rest
         // value: a tracked shape is only left out where a face tracking layer after it writes it anyway. In a layer after

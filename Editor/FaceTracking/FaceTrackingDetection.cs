@@ -2,10 +2,12 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Text.RegularExpressions;
+using Orbiters.Toolkit.Editor.VRChat.Parameters;
 using UnityEditor;
 using UnityEditor.Animations;
 using UnityEngine;
 using VRC.SDK3.Avatars.Components;
+using VRC.SDK3.Avatars.ScriptableObjects;
 
 namespace Orbiters.MyAvatar.Editor.FaceTracking
 {
@@ -18,15 +20,30 @@ namespace Orbiters.MyAvatar.Editor.FaceTracking
         public List<string> Missing = new List<string>();
         /// <summary>The standard's core shapes by part: the eyes (with the brows) and the mouth (jaw, lips, cheeks, tongue).</summary>
         public FaceTrackingPart Eyes = new FaceTrackingPart("Eyes"), Mouth = new FaceTrackingPart("Mouth");
-        /// <summary>The template My Avatar set up on this avatar, if any.</summary>
+        /// <summary>The setup My Avatar put on this avatar, if any (Native or Legacy).</summary>
         public MyAvatarFaceTracking Ours;
         /// <summary>Another face tracking setup found on the avatar (what it is), or null.</summary>
         public string Existing;
         public GameObject ExistingObject;
+        /// <summary>Whether <see cref="Existing"/> is a legacy OSC setup that can be migrated to native face tracking.</summary>
+        public bool ExistingIsLegacy;
+        /// <summary>Whether <see cref="Existing"/> is already VRChat native face tracking (Pawlygon or descriptor).</summary>
+        public bool ExistingIsNative;
+        /// <summary>How many of VRChat's 102 native Unified Expressions keys resolve on <see cref="Face"/>.</summary>
+        public int NativeMappedKeys;
+        /// <summary>Computed extra synced parameter bits the legacy Adjerry91 template would add on this avatar.</summary>
+        public int LegacyExtraBits;
+        /// <summary>Synced parameter bits this avatar currently uses (before compression).</summary>
+        public int CurrentSyncedBits;
+        /// <summary>Remaining synced bits out of 256 if the legacy template were added (negative when over limit).</summary>
+        public int RemainingAfterLegacy => ParameterBudget.MaxSyncedBits - (CurrentSyncedBits + LegacyExtraBits);
+        public bool OverBudgetWithLegacy => RemainingAfterLegacy < 0;
 
         // Worth setting up when one part has most of its shapes: a face made for lip tracking only (or eyes only) still moves.
         public bool Ready => Standard != null && (Eyes.Ready || Mouth.Ready);
         public bool SetUp => Ours != null || Existing != null;
+        public bool IsNative => Ours != null && Ours.mode == FaceTrackingMode.Native;
+        public bool IsLegacy => Ours != null && Ours.mode == FaceTrackingMode.Legacy;
         /// <summary>The features this face can show: a part without a single shape of the standard is left out.</summary>
         public FaceTrackingFeatures Trackable => FaceTrackingDetection.Features(Eyes.Found > 0, Mouth.Found > 0);
     }
@@ -63,12 +80,14 @@ namespace Orbiters.MyAvatar.Editor.FaceTracking
         {
             var report = new FaceTrackingReport();
             if (root == null) return report;
-            report.Ours = root.GetComponentInChildren<MyAvatarFaceTracking>(true);
-            report.Existing = ExistingSetup(root, report.Ours, out report.ExistingObject);
+            report.Ours = root.GetComponentsInChildren<MyAvatarFaceTracking>(true)
+                .FirstOrDefault(m => m != null && !FaceTrackingNative.IsEditorOnly(m.transform, root));
+            report.Existing = ExistingSetup(root, report.Ours, out report.ExistingObject, out report.ExistingIsNative, out report.ExistingIsLegacy);
             report.Face = Face(root);
             if (report.Face == null) return report;
-            var shapes = FaceTrackingNames.Index(Shapes(report.Face.sharedMesh));
-            var ours = report.Ours != null ? FaceTrackingStandard.Find(report.Ours.standard) : null;
+            var rawShapes = Shapes(report.Face.sharedMesh).ToList();
+            var shapes = FaceTrackingNames.Index(rawShapes);
+            var ours = report.Ours != null && report.Ours.mode == FaceTrackingMode.Legacy ? FaceTrackingStandard.Find(report.Ours.standard) : null;
             // The standard whose usable parts (those with most of their shapes) cover most of it; else the best covered one.
             // Ties go to the first: Unified Expressions is what VRCFaceTracking speaks natively.
             (int usable, int found)? best = null;
@@ -82,7 +101,66 @@ namespace Orbiters.MyAvatar.Editor.FaceTracking
                 report.Missing = eyes.Missing.Concat(mouth.Missing).ToList();
                 report.Eyes = eyes; report.Mouth = mouth;
             }
+            report.NativeMappedKeys = FaceTrackingNativeKeys.ResolveAll(rawShapes, useAllKeys: true).Count;
+            if (report.Standard != null)
+            {
+                report.CurrentSyncedBits = AvatarParameterBudget.Estimate(root.gameObject).TotalBeforeCompression;
+                report.LegacyExtraBits = EstimateLegacyExtraBits(root, report);
+            }
             return report;
+        }
+
+        /// <summary>
+        /// Computes the real extra synced parameter bits the legacy Adjerry91 template will add on <paramref name="root"/>:
+        /// uses the installed template prefab's actual parameter assets when present (filtered by trackable parts, excluding
+        /// globals already synced on the avatar), else the standard's measured per-part bit cost minus overlapping globals.
+        /// </summary>
+        internal static int EstimateLegacyExtraBits(Transform root, FaceTrackingReport report)
+        {
+            if (report?.Standard == null) return 0;
+            var descriptor = root != null ? root.GetComponent<VRCAvatarDescriptor>() : null;
+            var existingSynced = new HashSet<string>(StringComparer.Ordinal);
+            if (descriptor != null && descriptor.customExpressions && descriptor.expressionParameters?.parameters != null)
+                foreach (var p in descriptor.expressionParameters.parameters)
+                    if (p != null && !string.IsNullOrEmpty(p.name) && AvatarParameterBudget.IsSynced(p))
+                        existingSynced.Add(p.name);
+
+            if (TemplatesInstalled)
+            {
+                string guid = AssetDatabase.FindAssets(report.Standard.Prefab + " t:Prefab", new[] { PackageFolder })
+                    .FirstOrDefault(g => System.IO.Path.GetFileNameWithoutExtension(AssetDatabase.GUIDToAssetPath(g)) == report.Standard.Prefab);
+                var prefab = guid != null ? AssetDatabase.LoadAssetAtPath<GameObject>(AssetDatabase.GUIDToAssetPath(guid)) : null;
+                if (prefab != null)
+                {
+                    var trackable = report.Trackable;
+                    var seen = new HashSet<string>(StringComparer.Ordinal);
+                    int bits = 0;
+                    foreach (var p in FaceTrackingFeatureSet.Parameters(prefab))
+                    {
+                        if (p == null || string.IsNullOrEmpty(p.name) || !AvatarParameterBudget.IsSynced(p)) continue;
+                        if (!FaceTrackingFeatureSet.Kept(p.name, trackable)) continue;
+                        if (!seen.Add(p.name) || existingSynced.Contains(p.name)) continue;
+                        bits += VRCExpressionParameters.TypeCost(p.valueType);
+                    }
+                    return bits;
+                }
+            }
+
+            // Package not installed yet: exact per-part count (measured from Adjerry91 7.0.5) minus overlapping synced globals.
+            int fallback = report.Standard.BitsFor(report.Eyes.Found > 0, report.Mouth.Found > 0);
+            if (descriptor != null && descriptor.customExpressions && descriptor.expressionParameters?.parameters != null)
+            {
+                var trackable = report.Trackable;
+                var seen = new HashSet<string>(StringComparer.Ordinal);
+                foreach (var p in descriptor.expressionParameters.parameters)
+                {
+                    if (p == null || string.IsNullOrEmpty(p.name) || !AvatarParameterBudget.IsSynced(p)) continue;
+                    if (!FaceTrackingMigration.IsLegacyParameterName(p.name)) continue;
+                    if (!FaceTrackingFeatureSet.Kept(p.name, trackable) || !seen.Add(p.name)) continue;
+                    fallback -= VRCExpressionParameters.TypeCost(p.valueType);
+                }
+            }
+            return Math.Max(0, fallback);
         }
 
         // a/aTotal against b/bTotal: more of the standard usable first, then more of it found.
@@ -140,27 +218,67 @@ namespace Orbiters.MyAvatar.Editor.FaceTracking
             for (int i = 0; mesh != null && i < mesh.blendShapeCount; i++) yield return mesh.GetBlendShapeName(i);
         }
 
-        // Adjerry91's template (as a prefab, or referenced by a VRCFury or Modular Avatar component), or VRCFaceTracking
-        // parameters already in the avatar's menu parameters or FX controller.
-        private static string ExistingSetup(Transform root, MyAvatarFaceTracking ours, out GameObject found)
+        // Native setups (external Pawlygon or direct descriptor enableFaceTracking), Adjerry91's / Pawlygon 1.x templates,
+        // or VRCFaceTracking parameters already in the avatar's menu parameters or FX controller.
+        private static string ExistingSetup(Transform root, MyAvatarFaceTracking ours, out GameObject found, out bool isNative, out bool isLegacy)
         {
+            isNative = false; isLegacy = false; found = null;
             var skip = ours != null ? ours.transform : null;
-            found = PackageUse.Prefab(root, IsTemplateAsset, skip);
-            if (found != null) return "Adjerry91’s template “" + found.name + "”";
-            var component = PackageUse.Component(root, IsTemplateAsset, skip);
-            if (component != null) { found = component.gameObject; return "a face tracking template on “" + component.name + "”"; }
+
+            var pawlygon = FaceTrackingNative.FindExternalPawlygon(root, skip);
+            if (pawlygon != null)
+            {
+                found = pawlygon.gameObject;
+                isNative = true;
+                return "Pawlygon native face tracking on “" + found.name + "”";
+            }
+
             var descriptor = root.GetComponent<VRCAvatarDescriptor>();
+            if (ours == null && FaceTrackingNative.HasDescriptorNativeSetup(descriptor))
+            {
+                found = descriptor.gameObject;
+                isNative = true;
+                return "VRChat native face tracking on the avatar descriptor";
+            }
+
+            found = PackageUse.Prefab(root, IsTemplateAsset, skip);
+            if (found != null && !FaceTrackingNative.IsEditorOnly(found.transform, root))
+            {
+                isLegacy = true;
+                return found.name.IndexOf("Pawlygon", StringComparison.OrdinalIgnoreCase) >= 0
+                    ? "Pawlygon VRCFT 1.x template “" + found.name + "”"
+                    : "Adjerry91’s template “" + found.name + "”";
+            }
+            found = null;
+
+            var component = PackageUse.Component(root, IsTemplateAsset, skip);
+            if (component != null && !FaceTrackingNative.IsEditorOnly(component.transform, root))
+            {
+                found = component.gameObject;
+                isLegacy = true;
+                return "a legacy face tracking template on “" + component.name + "”";
+            }
+
             if (descriptor == null) return null;
             if (descriptor.expressionParameters != null && descriptor.expressionParameters.parameters != null &&
                 descriptor.expressionParameters.parameters.Any(p => p != null && TrackingParameter.IsMatch(p.name ?? "")))
+            {
+                isLegacy = true;
                 return "VRCFaceTracking parameters in “" + descriptor.expressionParameters.name + "”";
-            var fx = descriptor.baseAnimationLayers.FirstOrDefault(l => l.type == VRCAvatarDescriptor.AnimLayerType.FX).animatorController as AnimatorController;
+            }
+            var fx = (descriptor.baseAnimationLayers ?? Array.Empty<VRCAvatarDescriptor.CustomAnimLayer>())
+                .FirstOrDefault(l => l.type == VRCAvatarDescriptor.AnimLayerType.FX).animatorController as AnimatorController;
             if (fx != null && fx.parameters.Any(p => TrackingParameter.IsMatch(p.name)))
+            {
+                isLegacy = true;
                 return "VRCFaceTracking parameters in the FX controller “" + fx.name + "”";
+            }
             return null;
         }
 
         private static bool IsTemplateAsset(string path) => !string.IsNullOrEmpty(path) &&
-            (path.StartsWith(PackageFolder + "/", StringComparison.Ordinal) || path.StartsWith("Assets/VRCFaceTracking/", StringComparison.Ordinal));
+            (path.StartsWith(PackageFolder + "/", StringComparison.Ordinal) ||
+             path.StartsWith("Assets/VRCFaceTracking/", StringComparison.Ordinal) ||
+             path.StartsWith(FaceTrackingNative.PawlygonPackageFolder + "/Deprecated/", StringComparison.Ordinal));
     }
 }

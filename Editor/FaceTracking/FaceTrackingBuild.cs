@@ -145,7 +145,7 @@ namespace Orbiters.MyAvatar.Editor.FaceTracking
                 var marker = avatar.GetComponentInChildren<MyAvatarFaceTracking>(true);
                 var planned = BuildContext.For(avatar).State<Planned>();
                 planned.Plan = null;
-                if (marker == null) return true;
+                if (marker == null || marker.mode == FaceTrackingMode.Native) return true;
                 var face = FaceTrackingSetup.CurrentFace(marker, avatar.transform);
                 if (face == null)
                 {
@@ -184,6 +184,26 @@ namespace Orbiters.MyAvatar.Editor.FaceTracking
             public bool OnPreprocessAvatar(GameObject avatar)
             {
                 var context = BuildContext.For(avatar);
+                var nativePlan = FaceTrackingNativeBuild.TakePlan(avatar);
+                if (nativePlan != null)
+                {
+                    if (!nativePlan.GuardAvatarAnimations || nativePlan.Face == null) return true;
+                    var nativeDesc = avatar.GetComponent<VRCAvatarDescriptor>();
+                    AnimatorController NativeFx() => nativeDesc != null ? nativeDesc.baseAnimationLayers.FirstOrDefault(l => l.type == VRCAvatarDescriptor.AnimLayerType.FX).animatorController as AnimatorController : null;
+                    var nativeFx = NativeFx();
+                    if (nativeFx == null) return true;
+                    if (!Editable(nativeFx)) { _ = context.Animations; nativeFx = NativeFx(); }
+                    if (nativeFx == null || !Editable(nativeFx))
+                    {
+                        Debug.LogWarning("[My Avatar] Native face tracking: the FX controller “" + (nativeFx != null ? nativeFx.name : "") + "” could not be copied for this build, so its gestures and blinks were left as they are.");
+                        return true;
+                    }
+                    var (nativeGated, nativeQuieted) = FaceTrackingNativeBuild.GateNativeFx(nativeFx, nativePlan.FacePath, nativePlan.Face, nativePlan.Root, nativePlan.TrackedShapes);
+                    if (nativeGated > 0 || nativeQuieted > 0)
+                        Debug.Log($"[My Avatar] Native face tracking guards (0 synced bits): {nativeGated} expression layers wait on UserFaceTracking, {nativeQuieted} ear/accessory gesture states quiet the mouth.");
+                    return true;
+                }
+
                 var planned = context.State<Planned>();
                 var plan = planned.Plan;
                 if (plan == null) return true;
@@ -371,6 +391,78 @@ namespace Orbiters.MyAvatar.Editor.FaceTracking
                     if (motion != state.motion) state.motion = motion;
                 }
             return renamed;
+        }
+
+        /// <summary>
+        /// Non-destructively gates unguarded expression layers (<c>UserFaceTracking</c>), blink transitions
+        /// (<c>UserEyeTracking</c>), and ear-gesture jaw/tongue/mouth moves (non-synced float <c>MyAvatarFT/LipQuiet</c>)
+        /// for VRChat native face tracking, using 0 synced avatar parameter bits.
+        /// </summary>
+        internal static (int gated, int quieted) GateNative(AnimatorController fx, string facePath, Mesh face, Transform root, HashSet<string> tracked)
+        {
+            var layers = new FxLayers(fx);
+            var plan = new Plan { FacePath = facePath, Face = face, Root = root };
+            using (ControllerEdits.Batch(new[] { fx }))
+            {
+                var blinks = new HashSet<string>(plan.Shapes.Where(IsBlink), StringComparer.Ordinal);
+                foreach (string name in new[] { "EyeClosedLeft", "EyeClosedRight" }) { var shape = FaceTrackingNames.Resolve(name, plan.Index); if (shape != null) blinks.Add(shape); }
+
+                int gated = 0;
+                bool touchedFaceParam = false, touchedEyeParam = false;
+                var resting = new HashSet<AnimatorStateMachine>();
+                foreach (var layer in layers.Machines)
+                {
+                    var machine = layer.Machine;
+                    if (layer.Tracking || layer.Name.StartsWith("Pawlygon FT", StringComparison.Ordinal)) continue;
+                    var states = layer.States;
+                    var transitions = layer.Transitions;
+                    var shapes = new HashSet<string>(states.SelectMany(s => Shapes(s.motion, plan.FacePath)), StringComparer.Ordinal);
+                    if (shapes.Count == 0) continue;
+
+                    bool alreadyFaceGuarded = transitions.Any(t => t.conditions.Any(c =>
+                        c.parameter == FaceTrackingNativeBuild.UserFaceTracking || c.parameter == ExpressionsDisabled));
+                    bool expression = shapes.Any(tracked.Contains) || shapes.Any(s => !IsBlink(s) && !BodyPart(s));
+                    var rest = machine.defaultState;
+                    if (!alreadyFaceGuarded && expression && rest != null && transitions.Any(t => t.conditions.Any(c => GestureParameters.Contains(c.parameter))))
+                    {
+                        touchedFaceParam = true;
+                        foreach (var transition in transitions)
+                            if (transition.destinationState != rest && !transition.conditions.Any(c => c.parameter == FaceTrackingNativeBuild.UserFaceTracking))
+                                Require(transition, AnimatorConditionMode.IfNot, 0, FaceTrackingNativeBuild.UserFaceTracking);
+                        var back = Keep(fx, new AnimatorStateTransition
+                        {
+                            destinationState = rest, hasExitTime = false, hasFixedDuration = true, duration = .1f, canTransitionToSelf = false,
+                            conditions = new[] { new AnimatorCondition { mode = AnimatorConditionMode.If, parameter = FaceTrackingNativeBuild.UserFaceTracking } },
+                        });
+                        machine.anyStateTransitions = machine.anyStateTransitions.Append(back).ToArray();
+                        resting.Add(machine);
+                        gated++;
+                    }
+                    else if (alreadyFaceGuarded && expression && rest != null)
+                    {
+                        resting.Add(machine);
+                    }
+
+                    foreach (var transition in transitions.Where(t => t.destinationState != null && Raised(t.destinationState.motion, plan.FacePath).Any(blinks.Contains)))
+                    {
+                        if (transition.conditions.Any(c => c.parameter == FaceTrackingNativeBuild.UserEyeTracking || c.parameter == EyeTracking)) continue;
+                        touchedEyeParam = true;
+                        Require(transition, AnimatorConditionMode.IfNot, 0, FaceTrackingNativeBuild.UserEyeTracking);
+                    }
+                }
+
+                if (touchedFaceParam) layers.Parameter(FaceTrackingNativeBuild.UserFaceTracking, AnimatorControllerParameterType.Bool);
+                if (touchedEyeParam) layers.Parameter(FaceTrackingNativeBuild.UserEyeTracking, AnimatorControllerParameterType.Bool);
+
+                int quieted = QuietNative(layers, plan, tracked, resting);
+                if (quieted > 0)
+                {
+                    layers.Parameter(FaceTrackingNativeBuild.UserFaceTracking, AnimatorControllerParameterType.Bool);
+                    layers.Parameter(FaceTrackingNativeBuild.NativeLipQuiet, AnimatorControllerParameterType.Float);
+                }
+                layers.WriteParameters();
+                return (gated, quieted);
+            }
         }
 
         // ---- Hand gestures and blinks ----

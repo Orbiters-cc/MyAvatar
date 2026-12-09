@@ -8,22 +8,45 @@ using UnityEngine;
 namespace Orbiters.MyAvatar.Editor.FaceTracking
 {
     /// <summary>
-    /// Sets up Adjerry91's face tracking template in one click: installs it (and VRCFury) through VPM when missing, once the
-    /// plan of what it downloads was accepted (<see cref="Downloads"/>), puts the
-    /// template for the avatar's blendshape standard on the avatar and points it at the face mesh. The template's files
-    /// stay as they are, as its author asks; the build animates the face's own blendshape names and keeps hand gestures
-    /// off the face while tracking (<see cref="FaceTrackingBuild"/>).
+    /// Sets up face tracking in one click: VRChat's native face tracking via Pawlygon VRC Facetracking by default (0
+    /// synced parameter bits, <see cref="StartNative"/> / <see cref="DownloadsNative"/>), or the legacy Adjerry91 OSC
+    /// template as a secondary option (<see cref="Start"/> / <see cref="Downloads"/>). Both download missing packages
+    /// through VPM once the plan is accepted, keep package files untouched, and apply My Avatar's face matching,
+    /// Rexouium adjustments, and non-destructive gesture/blink guards at build time.
     /// </summary>
     internal static class FaceTrackingSetup
     {
         private const string VrcFuryId = "com.vrcfury.vrcfury";
-        // The template animates a mesh named "Body" at the avatar's root.
+        private const string SwitchPendingPrefix = "Orbiters.MyAvatar.FaceTrackingNative.Switch.";
+        // The legacy template animates a mesh named "Body" at the avatar's root.
         internal const string TemplateFace = "Body";
-        /// <summary>The downloads face tracking needs, and the avatars waiting for them.</summary>
+        /// <summary>The downloads legacy face tracking needs, and the avatars waiting for them.</summary>
         internal static readonly PackageSetup Downloads = new PackageSetup("FaceTracking", "face tracking", "VRCFury or Adjerry91’s Face Tracking Templates",
             () => VrcFury.Installed && FaceTrackingDetection.TemplatesInstalled, Finish);
+        /// <summary>The downloads native face tracking needs (Pawlygon VRC Facetracking and SDK 3.10.6+), and avatars waiting for them.</summary>
+        internal static readonly PackageSetup DownloadsNative = new PackageSetup("FaceTrackingNative", "native face tracking", "Pawlygon VRC Facetracking",
+            () => FaceTrackingNative.SdkSupported && FaceTrackingNative.PawlygonInstalled, FinishNative);
 
-        /// <summary>The packages to download before face tracking can be set up (package ids), empty when none.</summary>
+        /// <summary>Marks <paramref name="avatar"/> so that once native downloads finish importing, legacy FT is migrated off first.</summary>
+        internal static void MarkPendingSwitch(MyAvatar avatar, bool switchFromLegacy)
+        {
+            if (avatar == null) return;
+            string key = SwitchPendingPrefix + avatar.GetInstanceID();
+            if (switchFromLegacy) SessionState.SetBool(key, true);
+            else SessionState.EraseBool(key);
+        }
+
+        private static bool TakePendingSwitch(GameObject root)
+        {
+            var avatar = root != null ? root.GetComponentInChildren<MyAvatar>(true) : null;
+            if (avatar == null) return false;
+            string key = SwitchPendingPrefix + avatar.GetInstanceID();
+            bool value = SessionState.GetBool(key, false);
+            SessionState.EraseBool(key);
+            return value;
+        }
+
+        /// <summary>The packages to download before legacy face tracking can be set up (package ids), empty when none.</summary>
         internal static List<string> Missing()
         {
             var missing = new List<string>();
@@ -32,8 +55,56 @@ namespace Orbiters.MyAvatar.Editor.FaceTracking
             return missing;
         }
 
+        /// <summary>The packages to download before native face tracking can be set up (package ids), empty when none.</summary>
+        internal static List<string> MissingNative() => FaceTrackingNative.Missing();
+
+        /// <summary>Sets up native face tracking on <paramref name="root"/> once SDK 3.10.6+ and Pawlygon are installed.</summary>
+        internal static string StartNative(MyAvatar avatar, Transform root)
+        {
+            var report = FaceTrackingDetection.Inspect(root);
+            if (report.SetUp) return "Face tracking is already set up on this avatar.";
+            if (!report.Ready) return "This avatar's face does not have enough face tracking blendshapes.";
+            if (!FaceTrackingNative.SdkSupported) return FaceTrackingNative.SdkRequirementMessage();
+            var missing = MissingNative();
+            if (missing.Count > 0) return "Download " + string.Join(" and ", missing) + " first.";
+            DownloadsNative.Forget(avatar);
+            MarkPendingSwitch(avatar, false);
+            return ApplyNative(root, report);
+        }
+
+        /// <summary>Puts Pawlygon's native face tracking prefab on the avatar (one Undo step unless <paramref name="nestedUndo"/>).</summary>
+        internal static string ApplyNative(Transform root, FaceTrackingReport report, bool nestedUndo = false)
+        {
+            if (!FaceTrackingNative.SdkSupported) return FaceTrackingNative.SdkRequirementMessage();
+            var prefab = AssetDatabase.LoadAssetAtPath<GameObject>(FaceTrackingNative.PawlygonPrefabPath);
+            if (prefab == null) return "Pawlygon’s native face tracking prefab was not found: update Pawlygon VRC Facetracking in the Creator Companion.";
+            int group = 0;
+            if (!nestedUndo)
+            {
+                Undo.IncrementCurrentGroup();
+                group = Undo.GetCurrentGroup();
+            }
+            var instance = (GameObject)PrefabUtility.InstantiatePrefab(prefab, root);
+            Undo.RegisterCreatedObjectUndo(instance, "Add native face tracking");
+            var marker = Undo.AddComponent<MyAvatarFaceTracking>(instance);
+            marker.mode = FaceTrackingMode.Native;
+            marker.standard = report?.Standard?.Id ?? FaceTrackingStandard.UnifiedExpressions.Id;
+            marker.face = report?.Face ?? FaceTrackingDetection.Face(root);
+            marker.expressiveMouth = true;
+            marker.guardAvatarAnimations = true;
+            marker.trackingStrength = 1f;
+            marker.pupilEmulation = false;
+            FaceTrackingNative.ApplyDefaults(instance, marker.face, root, undo: true);
+            if (!nestedUndo)
+            {
+                Undo.SetCurrentGroupName("Add native face tracking");
+                Undo.CollapseUndoOperations(group);
+            }
+            return null;
+        }
+
         /// <summary>
-        /// Sets up face tracking on <paramref name="root"/> once nothing is missing (<see cref="Missing"/>; the section
+        /// Sets up legacy face tracking on <paramref name="root"/> once nothing is missing (<see cref="Missing"/>; the section
         /// downloads it first). Returns a note for the user.
         /// </summary>
         internal static string Start(MyAvatar avatar, Transform root)
@@ -47,28 +118,57 @@ namespace Orbiters.MyAvatar.Editor.FaceTracking
             return Apply(root, report);
         }
 
-        /// <summary>Puts the template on the avatar (one Undo step). Null when done, else why not.</summary>
-        internal static string Apply(Transform root, FaceTrackingReport report)
+        /// <summary>Puts the legacy Adjerry91 template on the avatar (one Undo step). Null when done, else why not.</summary>
+        internal static string Apply(Transform root, FaceTrackingReport report, bool nestedUndo = false)
         {
             string guid = AssetDatabase.FindAssets(report.Standard.Prefab + " t:Prefab", new[] { FaceTrackingDetection.PackageFolder })
                 .FirstOrDefault(g => System.IO.Path.GetFileNameWithoutExtension(AssetDatabase.GUIDToAssetPath(g)) == report.Standard.Prefab);
             var prefab = guid != null ? AssetDatabase.LoadAssetAtPath<GameObject>(AssetDatabase.GUIDToAssetPath(guid)) : null;
             if (prefab == null) return "The installed templates have no “" + report.Standard.Prefab + "”: update Adjerry91’s Face Tracking Templates in the Creator Companion.";
-            Undo.IncrementCurrentGroup();
-            int group = Undo.GetCurrentGroup();
+            int group = 0;
+            if (!nestedUndo)
+            {
+                Undo.IncrementCurrentGroup();
+                group = Undo.GetCurrentGroup();
+            }
             var instance = (GameObject)PrefabUtility.InstantiatePrefab(prefab, root);
             Undo.RegisterCreatedObjectUndo(instance, "Add face tracking");
             // Point the template's "Body" at the face wherever it is.
             string facePath = AnimationUtility.CalculateTransformPath(report.Face.transform, root);
             if (!PointBody(instance, facePath, undo: true))
             {
-                Undo.RevertAllDownToGroup(group);
+                if (!nestedUndo) Undo.RevertAllDownToGroup(group);
                 return "This template version has no path rewrite to point it at “" + facePath + "”.";
             }
             var marker = Undo.AddComponent<MyAvatarFaceTracking>(instance);
+            marker.mode = FaceTrackingMode.Legacy;
             marker.standard = report.Standard.Id;
             marker.face = report.Face;
-            Undo.SetCurrentGroupName("Add face tracking");
+            if (!nestedUndo)
+            {
+                Undo.SetCurrentGroupName("Add face tracking");
+                Undo.CollapseUndoOperations(group);
+            }
+            return null;
+        }
+
+        /// <summary>Switches a My Avatar native setup back to the legacy Adjerry91 template in a single Undo step.</summary>
+        internal static string SwitchNativeToLegacy(MyAvatarFaceTracking nativeMarker, Transform root)
+        {
+            if (nativeMarker == null || root == null) return "The avatar is no longer open.";
+            var report = FaceTrackingDetection.Inspect(root);
+            if (!report.Ready) return "This avatar's face does not have enough face tracking blendshapes.";
+            Undo.IncrementCurrentGroup();
+            int group = Undo.GetCurrentGroup();
+            Undo.SetCurrentGroupName("Switch to legacy face tracking");
+            Undo.DestroyObjectImmediate(nativeMarker.gameObject);
+            string problem = Apply(root, report, nestedUndo: true);
+            if (problem != null)
+            {
+                Undo.FlushUndoRecordObjects();
+                Undo.RevertAllDownToGroup(group);
+                return problem;
+            }
             Undo.CollapseUndoOperations(group);
             return null;
         }
@@ -154,11 +254,18 @@ namespace Orbiters.MyAvatar.Editor.FaceTracking
                 marker.face = face;
                 PrefabUtility.RecordPrefabInstancePropertyModifications(marker);
             }
-            string facePath = AnimationUtility.CalculateTransformPath(face.transform, root);
-            if (!PointBody(marker.gameObject, facePath, undo: true))
+            if (marker.mode == FaceTrackingMode.Native)
             {
-                Undo.RevertAllDownToGroup(group);
-                return "This template version has no path rewrite to point it at “" + facePath + "”.";
+                FaceTrackingNative.SyncNonAutoFillOverrides(marker.gameObject, root, face, undo: true);
+            }
+            else
+            {
+                string facePath = AnimationUtility.CalculateTransformPath(face.transform, root);
+                if (!PointBody(marker.gameObject, facePath, undo: true))
+                {
+                    Undo.RevertAllDownToGroup(group);
+                    return "This template version has no path rewrite to point it at “" + facePath + "”.";
+                }
             }
             Undo.SetCurrentGroupName("Repoint face tracking");
             Undo.CollapseUndoOperations(group);
@@ -173,13 +280,34 @@ namespace Orbiters.MyAvatar.Editor.FaceTracking
 
         // After the download reloaded Unity's scripts: finish the setup that was asked for.
         [InitializeOnLoadMethod]
-        private static void Resume() => Downloads.Resume();
+        private static void Resume()
+        {
+            Downloads.Resume();
+            DownloadsNative.Resume();
+        }
 
         private static string Finish(GameObject root)
         {
             var report = FaceTrackingDetection.Inspect(root.transform);
             string problem = report.SetUp ? null : report.Ready ? Apply(root.transform, report) : "the face no longer has enough face tracking blendshapes";
             if (problem == null) Debug.Log("[My Avatar] Face tracking set up on " + root.name + " with Adjerry91’s " + report.Standard.Label + " template.");
+            return problem;
+        }
+
+        private static string FinishNative(GameObject root)
+        {
+            bool switching = TakePendingSwitch(root);
+            var report = FaceTrackingDetection.Inspect(root.transform);
+            if (report.IsNative) return null;
+            if (switching && (report.IsLegacy || report.ExistingIsLegacy))
+            {
+                var plan = FaceTrackingMigration.Inspect(root.transform);
+                string err = FaceTrackingMigration.Execute(root.transform, plan, addNative: true);
+                if (err == null) Debug.Log("[My Avatar] Switched " + root.name + " to VRChat native face tracking (Pawlygon).");
+                return err;
+            }
+            string problem = report.SetUp ? null : report.Ready ? ApplyNative(root.transform, report) : "the face no longer has enough face tracking blendshapes";
+            if (problem == null) Debug.Log("[My Avatar] Native face tracking set up on " + root.name + " with Pawlygon VRC Facetracking.");
             return problem;
         }
     }

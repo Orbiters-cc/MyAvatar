@@ -174,7 +174,7 @@ namespace Orbiters.MyAvatar.Editor.FaceTracking
             AvatarParameterBudget.BuildRemovedParameters.Add(component =>
             {
                 var marker = component != null ? component.GetComponentInParent<MyAvatarFaceTracking>(true) : null;
-                if (marker == null) return null;
+                if (marker == null || marker.mode == FaceTrackingMode.Native) return null;
                 var synced = Built(marker);
                 return synced == FaceTrackingFeatures.All ? null : Removed(Parameters(component.gameObject).Select(p => p.name), synced);
             });
