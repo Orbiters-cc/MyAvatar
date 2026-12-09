@@ -1,0 +1,473 @@
+using System.Collections.Generic;
+using System.Linq;
+using NUnit.Framework;
+using Orbiters.MyAvatar.Editor.FaceTracking;
+using Orbiters.Toolkit.Editor.VRChat.Parameters;
+using UnityEditor;
+using UnityEditor.Animations;
+using UnityEngine;
+using VRC.SDK3.Avatars.Components;
+using VRC.SDK3.Avatars.ScriptableObjects;
+using VRC.SDKBase;
+
+namespace Orbiters.MyAvatar.Editor.Tests
+{
+    public sealed class FaceTrackingNativeTests
+    {
+        private static readonly string[] Rexouium16 =
+        {
+            "Blink_L", "Blink_R", "EyesWide_L", "EyesWide_R", "Eye_Squeeze_L", "Eye_Squeeze_R",
+            "Eye_LookUp_L", "Eye_LookUp_R", "Eye_LookDown_L", "Eye_LookDown_R",
+            "Eye_LookLeft_L", "Eye_LookLeft_R", "Eye_LookRight_L", "Eye_LookRight_R",
+            "LookUp_L", "LookUp_R", "LookDown_L", "LookDown_R", "BrowUp", "BrowUp_L", "BrowUp_R", "BrowDown_L", "BrowDown_R",
+            "LipTrack_JawOpen", "LipTrack_JawFoward", "LipTrack_JawLeft", "LipTrack_JawRight",
+            "LipTrack_UpperLipLeft", "LipTrack_UpperLipRight", "LipTrack_LowerLipLeft", "LipTrack_LowerLipRight",
+            "LipTrack_UpperLipRollOut", "LipTrack_LowerLipRollOut", "LipTrack_Pout_Pucker", "MouthNarrow",
+            "LipTrack_LipSmileLeft", "LipTrack_LipSmileRight", "LipTrack_LipFrownLeft", "LipTrack_LipFrownRight",
+            "LipTrack_CheekPuff_L", "LipTrack_CheekPuff_R", "LipTrack_CheeksIn_L", "LipTrack_CheeksIn_R",
+            "LipTrack_LipCornerTopUp_L", "LipTrack_LipCornerTopUp_R", "LipTrack_LipCornerLowDown_L", "LipTrack_LipCornerLowDown_R",
+            "LipTrack_UpperLipIn", "LipTrack_LowerLipIn", "LipTrack_LowerLipUp",
+            "LipTrack_TongueExtend", "LipTrack_TongueUp", "LipTrack_TongueDown", "LipTrack_TongueLeft", "LipTrack_TongueRight",
+            "LipTrack_Tongue_Roll", "LipTrack_TongueUpLeft", "LipTrack_TongueUpRight", "LipTrack_TongueDownLeft", "LipTrack_TongueDownRight",
+            "Grin_L", "Grin_R", "CheekPuff_L", "CheekPuff_R", "Smile_L", "Smile_R",
+            "vrc.v_sil", "vrc.v_aa", "vrc.v_oh",
+        };
+
+        private readonly List<Object> owned = new List<Object>();
+
+        [TearDown]
+        public void Clean()
+        {
+            foreach (var o in owned) if (o != null) Object.DestroyImmediate(o);
+            owned.Clear();
+        }
+
+        private Mesh MakeMesh(params string[] shapes)
+        {
+            var mesh = new Mesh { name = "TestFace", vertices = new[] { Vector3.zero, Vector3.right, Vector3.up }, triangles = new[] { 0, 1, 2 } };
+            owned.Add(mesh);
+            var delta = new[] { Vector3.zero, Vector3.zero, Vector3.forward };
+            foreach (string s in shapes) mesh.AddBlendShapeFrame(s, 100f, delta, null, null);
+            return mesh;
+        }
+
+        [Test]
+        public void Rexouium16NonAutoFillKeysResolveCleanlyAndPreferLipTrack()
+        {
+            var resolved = FaceTrackingNativeKeys.ResolveAll(Rexouium16, useAllKeys: true);
+
+            Assert.AreEqual("Blink_L", resolved["EyeClosedLeft"]);
+            Assert.AreEqual("Blink_R", resolved["EyeClosedRight"]);
+            Assert.AreEqual("EyesWide_L", resolved["EyeWideLeft"]);
+            Assert.AreEqual("Eye_Squeeze_L", resolved["EyeSquintLeft"]);
+            Assert.AreEqual("Eye_LookRight_L", resolved["EyeLookInLeft"]);
+            Assert.AreEqual("Eye_LookLeft_L", resolved["EyeLookOutLeft"]);
+            Assert.AreEqual("LipTrack_LipSmileLeft", resolved["MouthCornerPullLeft"]);
+            Assert.AreEqual("LipTrack_LipCornerTopUp_L", resolved["MouthUpperUpLeft"]);
+            Assert.AreEqual("LipTrack_LipFrownLeft", resolved["MouthFrownLeft"]);
+            Assert.AreEqual("LipTrack_CheekPuff_L", resolved["CheekPuffLeft"], "LipTrack shape beats manual CheekPuff_L");
+            Assert.AreEqual("LipTrack_JawOpen", resolved["JawOpen"]);
+            Assert.AreEqual("LipTrack_JawFoward", resolved["JawForward"]);
+            Assert.AreEqual("LipTrack_TongueExtend", resolved["TongueOut"]);
+            Assert.GreaterOrEqual(resolved.Count, 40);
+
+            var overrides = FaceTrackingNativeKeys.NonAutoFillOverrides(Rexouium16, useAllKeys: true);
+            Assert.IsTrue(overrides.Any(o => o.key == "MouthCornerPullLeft" && o.blendshape == "LipTrack_LipSmileLeft"));
+            Assert.IsTrue(overrides.Any(o => o.key == "EyeClosedLeft" && o.blendshape == "Blink_L"));
+        }
+
+        [Test]
+        public void Rexouium17PrefersExactUnifiedExpressionsWithoutArkitOverlap()
+        {
+            var rex17 = new[]
+            {
+                "EyeClosedLeft", "EyeClosedRight", "EyeWideLeft", "EyeWideRight",
+                "MouthCornerPullLeft", "MouthCornerPullRight", "MouthUpperUpLeft", "MouthUpperUpRight",
+                "mouthSmileLeft", "mouthSmileRight", "Grin_L", "Grin_R", "JawOpen", "TongueOut",
+            };
+            var resolved = FaceTrackingNativeKeys.ResolveAll(rex17, useAllKeys: true);
+
+            Assert.AreEqual("MouthCornerPullLeft", resolved["MouthCornerPullLeft"]);
+            Assert.IsFalse(resolved.ContainsKey("MouthCornerSlantLeft"), "ARKit mouthSmileLeft must not overlap exact MouthCornerPullLeft");
+            Assert.AreEqual("MouthUpperUpLeft", resolved["MouthUpperUpLeft"]);
+        }
+
+        [Test]
+        public void NativeExpressionEvaluatorHandlesArithmeticAndFunctions()
+        {
+            var vars = new Dictionary<string, float> { ["a"] = .8f, ["b"] = .5f, ["zero"] = 0f };
+            float Eval(string expr) => FaceTrackingNativeEvaluator.Expression.Evaluate(expr, k => vars.TryGetValue(k, out float v) ? v : 0f);
+
+            Assert.AreEqual(1.0f, Eval("clamp(a * 1.25, 0, 1)"), 1e-4f);
+            Assert.AreEqual(0.5f, Eval("clamp(a * 1.25, 0, 1) * b"), 1e-4f);
+            Assert.AreEqual(0.807f, Eval("clamp(a * 1.25, 0, 1) * (1 - 0.386 * b)"), 1e-4f);
+            Assert.AreEqual(0.5f, Eval("min(a, b)"), 1e-4f);
+            Assert.AreEqual(0.8f, Eval("max(a, b)"), 1e-4f);
+            Assert.AreEqual(0.3f, Eval("abs(b - a)"), 1e-4f);
+            Assert.AreEqual(0f, Eval("a / zero"), 1e-4f, "divide by zero returns 0 safely");
+        }
+
+#if MYAVATAR_VRCSDK_3_10_6_OR_NEWER
+        [Test]
+        public void RexouiumSculptedGrinMatchesLegacyBilinearAtEveryCornerAndMidpoint()
+        {
+            var root = new GameObject("Rex16"); owned.Add(root);
+            var desc = root.AddComponent<VRCAvatarDescriptor>();
+            var smr = new GameObject("Body").AddComponent<SkinnedMeshRenderer>();
+            smr.transform.SetParent(root.transform, false);
+            smr.sharedMesh = MakeMesh(Rexouium16);
+            desc.VisemeSkinnedMesh = smr;
+
+            var markerGo = new GameObject("PawlygonFT");
+            markerGo.transform.SetParent(root.transform, false);
+            var marker = markerGo.AddComponent<MyAvatarFaceTracking>();
+            marker.mode = FaceTrackingMode.Native;
+            marker.face = smr;
+            marker.expressiveMouth = true;
+            marker.trackingStrength = 1f;
+
+            var tuning = FaceTrackingNativeBuild.BuildPreviewDescriptor(desc, root.transform, marker, new NativeFaceTrackingSettings());
+            Assert.AreEqual(2, tuning.Grins);
+            Assert.Greater(tuning.WeightedShapes, 0);
+            Assert.Greater(tuning.CoupledShapes, 0);
+            Assert.AreEqual(4, tuning.DiagonalTongues);
+
+            var warnings = FaceTrackingNativeBuild.CollectExpressionWarnings(desc);
+            Assert.AreEqual(0, warnings.Count, "SDK expression validator reported warnings: " + string.Join("; ", warnings));
+
+            var perf = FaceTrackingNative.EstimatePerformance(desc);
+            Assert.AreEqual("Excellent", perf.Rank);
+            Assert.Less(perf.ExpressionInstructions, 2048);
+
+            var eval = new FaceTrackingNativeEvaluator(desc);
+            var keys = new float[FaceTrackingNativeKeys.KeyCount];
+            int kSmileL = FaceTrackingNativeKeys.IndexOf("MouthCornerPullLeft");
+            int kUpL = FaceTrackingNativeKeys.IndexOf("MouthUpperUpLeft");
+            int idxGrin = smr.sharedMesh.GetBlendShapeIndex("Grin_L");
+            int idxSmile = smr.sharedMesh.GetBlendShapeIndex("LipTrack_LipSmileLeft");
+            int idxUp = smr.sharedMesh.GetBlendShapeIndex("LipTrack_LipCornerTopUp_L");
+
+            void CheckGrin(float smile, float up, float expGrin, float expSmile, float expUp)
+            {
+                System.Array.Clear(keys, 0, keys.Length);
+                keys[kSmileL] = smile;
+                keys[kUpL] = up;
+                eval.EvaluateKeys(keys);
+                Assert.AreEqual(expGrin, smr.GetBlendShapeWeight(idxGrin), 0.1f, $"Grin_L at ({smile},{up})");
+                Assert.AreEqual(expSmile, smr.GetBlendShapeWeight(idxSmile), 0.1f, $"LipTrack_LipSmileLeft at ({smile},{up})");
+                Assert.AreEqual(expUp, smr.GetBlendShapeWeight(idxUp), 0.1f, $"LipTrack_LipCornerTopUp_L at ({smile},{up})");
+            }
+
+            // Exact match to FaceTrackingBuild.Tuning.cs bilinear BlendTree!
+            CheckGrin(0f, 0f, 0f, 0f, 0f);
+            CheckGrin(0f, 1f, 0f, 0f, 50f);
+            CheckGrin(.8f, 0f, 0f, 100f, 0f);
+            CheckGrin(.8f, 1f, 100f, 61.4f, 0f);
+            CheckGrin(.4f, .5f, 25f, 40.35f, 12.5f);
+
+            // Check Rexouium weights, coupled shapes, 80% full frown, and diagonal tongue morphs.
+            System.Array.Clear(keys, 0, keys.Length);
+            keys[FaceTrackingNativeKeys.IndexOf("CheekPuffLeft")] = 1f;
+            keys[FaceTrackingNativeKeys.IndexOf("MouthLowerDownLeft")] = 1f;
+            keys[FaceTrackingNativeKeys.IndexOf("LipPuckerUpperLeft")] = 1f;
+            keys[FaceTrackingNativeKeys.IndexOf("LipPuckerUpperRight")] = 1f;
+            keys[FaceTrackingNativeKeys.IndexOf("LipPuckerLowerLeft")] = 1f;
+            keys[FaceTrackingNativeKeys.IndexOf("LipPuckerLowerRight")] = 1f;
+            keys[FaceTrackingNativeKeys.IndexOf("EyeWideLeft")] = 1f;
+            keys[FaceTrackingNativeKeys.IndexOf("EyeWideRight")] = 1f;
+            keys[FaceTrackingNativeKeys.IndexOf("EyeLookUpLeft")] = 1f;
+            keys[FaceTrackingNativeKeys.IndexOf("MouthFrownLeft")] = .8f;
+            keys[FaceTrackingNativeKeys.IndexOf("TongueUp")] = 1f;
+            keys[FaceTrackingNativeKeys.IndexOf("TongueLeft")] = 1f;
+            eval.EvaluateKeys(keys);
+
+            Assert.AreEqual(71.4f, smr.GetBlendShapeWeight(smr.sharedMesh.GetBlendShapeIndex("LipTrack_CheekPuff_L")), 0.2f);
+            Assert.AreEqual(20f, smr.GetBlendShapeWeight(smr.sharedMesh.GetBlendShapeIndex("LipTrack_LipCornerLowDown_L")), 0.2f);
+            Assert.AreEqual(20f, smr.GetBlendShapeWeight(smr.sharedMesh.GetBlendShapeIndex("LipTrack_Pout_Pucker")), 0.2f);
+            Assert.AreEqual(60f, smr.GetBlendShapeWeight(smr.sharedMesh.GetBlendShapeIndex("MouthNarrow")), 0.2f);
+            Assert.AreEqual(27.6f, smr.GetBlendShapeWeight(smr.sharedMesh.GetBlendShapeIndex("BrowUp")), 0.2f);
+            Assert.AreEqual(100f, smr.GetBlendShapeWeight(smr.sharedMesh.GetBlendShapeIndex("LookUp_L")), 0.2f);
+            Assert.AreEqual(100f, smr.GetBlendShapeWeight(smr.sharedMesh.GetBlendShapeIndex("LipTrack_LipFrownLeft")), 0.2f);
+            Assert.AreEqual(100f, smr.GetBlendShapeWeight(smr.sharedMesh.GetBlendShapeIndex("LipTrack_TongueUpLeft")), 0.2f);
+
+            // Compare against raw native (expressiveMouth = false): Grin_L stays 0, smile is 80, TopUp is 100.
+            marker.expressiveMouth = false;
+            FaceTrackingNativeBuild.BuildPreviewDescriptor(desc, root.transform, marker, new NativeFaceTrackingSettings());
+            eval = new FaceTrackingNativeEvaluator(desc);
+            System.Array.Clear(keys, 0, keys.Length);
+            keys[kSmileL] = .8f; keys[kUpL] = 1f;
+            eval.EvaluateKeys(keys);
+            Assert.AreEqual(0f, smr.GetBlendShapeWeight(idxGrin), 0.1f);
+            Assert.AreEqual(80f, smr.GetBlendShapeWeight(idxSmile), 0.1f);
+            Assert.AreEqual(100f, smr.GetBlendShapeWeight(idxUp), 0.1f);
+        }
+
+        [Test]
+        public void UnsculptedFaceGetsSquintGrinAndEyeWhiteProtectionAndExpressionStrength()
+        {
+            var root = new GameObject("GenericFace"); owned.Add(root);
+            var desc = root.AddComponent<VRCAvatarDescriptor>();
+            var smr = new GameObject("Body").AddComponent<SkinnedMeshRenderer>();
+            smr.transform.SetParent(root.transform, false);
+            smr.sharedMesh = MakeMesh("EyeClosedLeft", "EyeClosedRight", "EyeWideLeft", "EyeWideRight", "EyeSquintLeft", "EyeSquintRight",
+                "CheekSquintLeft", "CheekSquintRight", "MouthCornerPullLeft", "MouthCornerPullRight", "MouthUpperUpLeft", "MouthUpperUpRight",
+                "JawOpen", "Iris_Shrink");
+            var markerGo = new GameObject("FT"); markerGo.transform.SetParent(root.transform, false);
+            var marker = markerGo.AddComponent<MyAvatarFaceTracking>();
+            marker.mode = FaceTrackingMode.Native; marker.face = smr; marker.expressiveMouth = true; marker.trackingStrength = .7f;
+
+            var settings = new NativeFaceTrackingSettings();
+            settings.KeyOverrides.Add(("EyeConstrictLeft", "Iris_Shrink"));
+            var tuning = FaceTrackingNativeBuild.BuildPreviewDescriptor(desc, root.transform, marker, settings);
+            Assert.Greater(tuning.EyeWhite, 0, "Iris_Shrink + EyeWide triggers eye-white protection");
+
+            var eval = new FaceTrackingNativeEvaluator(desc);
+            var keys = new float[FaceTrackingNativeKeys.KeyCount];
+            keys[FaceTrackingNativeKeys.IndexOf("EyeClosedLeft")] = 1f;
+            keys[FaceTrackingNativeKeys.IndexOf("JawOpen")] = 1f;
+            keys[FaceTrackingNativeKeys.IndexOf("EyeWideLeft")] = 1f;
+            keys[FaceTrackingNativeKeys.IndexOf("EyeConstrictLeft")] = 1f;
+            keys[FaceTrackingNativeKeys.IndexOf("MouthCornerPullLeft")] = 1f;
+            keys[FaceTrackingNativeKeys.IndexOf("MouthUpperUpLeft")] = 1f;
+            eval.EvaluateKeys(keys);
+
+            Assert.AreEqual(100f, smr.GetBlendShapeWeight(smr.sharedMesh.GetBlendShapeIndex("EyeClosedLeft")), 0.1f, "blinks stay 100%");
+            Assert.AreEqual(70f, smr.GetBlendShapeWeight(smr.sharedMesh.GetBlendShapeIndex("JawOpen")), 0.1f, "expression strength scales jaw");
+            Assert.AreEqual(0f, smr.GetBlendShapeWeight(smr.sharedMesh.GetBlendShapeIndex("Iris_Shrink")), 0.1f, "iris shrink zeroed");
+            Assert.LessOrEqual(smr.GetBlendShapeWeight(smr.sharedMesh.GetBlendShapeIndex("EyeWideLeft")), 25.1f, "wide eyes eased to 25%");
+            Assert.Greater(smr.GetBlendShapeWeight(smr.sharedMesh.GetBlendShapeIndex("CheekSquintLeft")), 20f, "squint grin lifts cheeks");
+            Assert.Greater(smr.GetBlendShapeWeight(smr.sharedMesh.GetBlendShapeIndex("EyeSquintLeft")), 8f, "squint grin lifts lower lids");
+        }
+        [Test]
+        public void EndToEndPawlygonNativeBuildOnRexouiumUsesZeroBitsAndAppliesGrin()
+        {
+            if (!FaceTrackingNative.PawlygonInstalled) Assert.Ignore("Pawlygon VRC Facetracking is not installed.");
+            var root = new GameObject("Rex16EndToEnd"); owned.Add(root);
+            var desc = root.AddComponent<VRCAvatarDescriptor>();
+            var smr = new GameObject("Body").AddComponent<SkinnedMeshRenderer>();
+            smr.transform.SetParent(root.transform, false);
+            smr.sharedMesh = MakeMesh(Rexouium16);
+            desc.VisemeSkinnedMesh = smr;
+
+            var report = FaceTrackingDetection.Inspect(root.transform);
+            Assert.IsTrue(report.Ready);
+            string err = FaceTrackingSetup.ApplyNative(root.transform, report);
+            Assert.IsNull(err);
+
+            var marker = root.GetComponentInChildren<MyAvatarFaceTracking>(true);
+            Assert.IsNotNull(marker);
+            Assert.AreEqual(FaceTrackingMode.Native, marker.mode);
+            Assert.AreEqual(0, FaceTrackingNative.SyncedBits(marker, root.transform), "default native setup uses 0 synced bits");
+
+            // Run the real upload preprocessing sequence on a build copy: -11600 -> -11500 (Pawlygon) -> -11400.
+            var copy = Object.Instantiate(root); owned.Add(copy);
+            var prepare = new FaceTrackingNativeBuild.Prepare();
+            Assert.IsTrue(prepare.OnPreprocessAvatar(copy));
+            Assert.IsNull(FaceTrackingNative.FindComponent(copy, FaceTrackingNative.TypePupilEmulation), "pupil emulation stripped on copy when off");
+
+            var pawlygonHookType = FaceTrackingNative.FindType("Pawlygon.FaceTracking.Editor.FTDescriptorBuildHook");
+            Assert.IsNotNull(pawlygonHookType, "Pawlygon FTDescriptorBuildHook type must exist");
+            var pawlygonHook = System.Activator.CreateInstance(pawlygonHookType);
+            Assert.IsTrue((bool)pawlygonHookType.GetMethod("OnPreprocessAvatar").Invoke(pawlygonHook, new object[] { copy }), "Pawlygon -11500 hook succeeded on Rexouium 1.6");
+
+            var tune = new FaceTrackingNativeBuild.TuneDescriptor();
+            Assert.IsTrue(tune.OnPreprocessAvatar(copy));
+
+            var copyDesc = copy.GetComponent<VRCAvatarDescriptor>();
+            Assert.IsTrue(copyDesc.enableFaceTracking);
+            Assert.IsTrue(copyDesc.useAllTrackingKeys);
+            Assert.AreEqual(VRCAvatarDescriptor.VisemeDampenMode.DampenVisemes, copyDesc.visemeDampenMode);
+            var warnings = FaceTrackingNativeBuild.CollectExpressionWarnings(copyDesc);
+            Assert.AreEqual(0, warnings.Count, "SDK expression validator warnings: " + string.Join("; ", warnings));
+
+            var eval = new FaceTrackingNativeEvaluator(copyDesc);
+            var keys = new float[FaceTrackingNativeKeys.KeyCount];
+            keys[FaceTrackingNativeKeys.IndexOf("MouthCornerPullLeft")] = .8f;
+            keys[FaceTrackingNativeKeys.IndexOf("MouthUpperUpLeft")] = 1f;
+            eval.EvaluateKeys(keys);
+
+            var copyBody = copy.transform.Find("Body").GetComponent<SkinnedMeshRenderer>();
+            Assert.AreEqual(100f, copyBody.GetBlendShapeWeight(copyBody.sharedMesh.GetBlendShapeIndex("Grin_L")), 0.2f);
+            Assert.AreEqual(61.4f, copyBody.GetBlendShapeWeight(copyBody.sharedMesh.GetBlendShapeIndex("LipTrack_LipSmileLeft")), 0.2f);
+            Assert.AreEqual(0f, copyBody.GetBlendShapeWeight(copyBody.sharedMesh.GetBlendShapeIndex("LipTrack_LipCornerTopUp_L")), 0.2f);
+        }
+#endif
+
+        [Test]
+        public void LegacyExtraBitsComputedAccuratelyForThisAvatarAndRemainingBudget()
+        {
+            var root = new GameObject("BudgetAvatar"); owned.Add(root);
+            var desc = root.AddComponent<VRCAvatarDescriptor>();
+            desc.customExpressions = true;
+            var prms = ScriptableObject.CreateInstance<VRCExpressionParameters>(); owned.Add(prms);
+            prms.parameters = Enumerable.Range(0, 15).Select(i => new VRCExpressionParameters.Parameter
+            {
+                name = "UserFloat" + i, valueType = VRCExpressionParameters.ValueType.Float, networkSynced = true,
+            }).ToArray(); // 15 * 8 = 120 synced bits
+            desc.expressionParameters = prms;
+
+            var smr = new GameObject("Body").AddComponent<SkinnedMeshRenderer>();
+            smr.transform.SetParent(root.transform, false);
+            smr.sharedMesh = MakeMesh(Rexouium16);
+
+            var report = FaceTrackingDetection.Inspect(root.transform);
+            Assert.AreEqual(120, report.CurrentSyncedBits);
+            Assert.Greater(report.LegacyExtraBits, 100, "full face legacy template adds >100 synced bits");
+            Assert.AreEqual(ParameterBudget.MaxSyncedBits - (120 + report.LegacyExtraBits), report.RemainingAfterLegacy);
+            Assert.IsTrue(report.OverBudgetWithLegacy, "120 + 138 = 258 exceeds VRChat's 256-bit limit");
+            string text = FaceTrackingSection.LegacyBitsWarningText(report);
+            StringAssert.Contains($"+{report.LegacyExtraBits}", text);
+            StringAssert.Contains("over VRChat", text);
+
+            // Lips-only face costs significantly fewer extra bits than a full face.
+            var lipsOnly = Rexouium16.Where(s => s.StartsWith("LipTrack_") || s.StartsWith("Grin_")).ToArray();
+            smr.sharedMesh = MakeMesh(lipsOnly);
+            var lipsReport = FaceTrackingDetection.Inspect(root.transform);
+            Assert.Less(lipsReport.LegacyExtraBits, report.LegacyExtraBits);
+        }
+
+        [Test]
+        public void LegacyToNativeMigrationListsAndRemovesLegacyPartsCleanlyWithUndo()
+        {
+            var root = new GameObject("MigratedAvatar"); owned.Add(root);
+            var desc = root.AddComponent<VRCAvatarDescriptor>();
+            desc.customExpressions = true;
+
+            // Legacy template child object.
+            var legacyObj = new GameObject("VF_SRanipal_VRCFT");
+            legacyObj.transform.SetParent(root.transform, false);
+            var legacyMarker = legacyObj.AddComponent<MyAvatarFaceTracking>();
+            legacyMarker.mode = FaceTrackingMode.Legacy;
+            legacyMarker.standard = FaceTrackingStandard.SRanipal.Id;
+
+            // Expression parameters: mix of legacy VRCFT + user's own parameter.
+            var prms = ScriptableObject.CreateInstance<VRCExpressionParameters>(); owned.Add(prms);
+            prms.parameters = new[]
+            {
+                new VRCExpressionParameters.Parameter { name = "UserOutfit", valueType = VRCExpressionParameters.ValueType.Int, networkSynced = true },
+                new VRCExpressionParameters.Parameter { name = "FT/v2/JawOpen", valueType = VRCExpressionParameters.ValueType.Float, networkSynced = true },
+                new VRCExpressionParameters.Parameter { name = "EyeTrackingActive", valueType = VRCExpressionParameters.ValueType.Bool, networkSynced = true },
+            };
+            desc.expressionParameters = prms;
+
+            // FX controller: user layer + legacy tracking layer.
+            var fx = new AnimatorController { name = "AvatarFX" }; owned.Add(fx);
+            fx.AddParameter("UserOutfit", AnimatorControllerParameterType.Int);
+            fx.AddParameter("FT/v2/JawOpen", AnimatorControllerParameterType.Float);
+            var userLayer = new AnimatorControllerLayer { name = "Outfit", defaultWeight = 1f, stateMachine = new AnimatorStateMachine { name = "Outfit" } };
+            owned.Add(userLayer.stateMachine);
+            var ftMachine = new AnimatorStateMachine { name = "FT_Jaw" }; owned.Add(ftMachine);
+            var ftState = ftMachine.AddState("Drive");
+            var ftTree = new BlendTree { name = "JawTree", blendType = BlendTreeType.Simple1D, blendParameter = "FT/v2/JawOpen" }; owned.Add(ftTree);
+            ftState.motion = ftTree;
+            fx.layers = new[] { userLayer, new AnimatorControllerLayer { name = "FT_Jaw", defaultWeight = 1f, stateMachine = ftMachine } };
+            desc.customizeAnimationLayers = true;
+            desc.baseAnimationLayers = new[] { new VRCAvatarDescriptor.CustomAnimLayer { type = VRCAvatarDescriptor.AnimLayerType.FX, isDefault = false, animatorController = fx } };
+
+            // Expressions menu: user toggle + legacy FT toggle.
+            var menu = ScriptableObject.CreateInstance<VRCExpressionsMenu>(); owned.Add(menu);
+            menu.controls = new List<VRCExpressionsMenu.Control>
+            {
+                new VRCExpressionsMenu.Control { name = "Toggle Outfit", type = VRCExpressionsMenu.Control.ControlType.Toggle, parameter = new VRCExpressionsMenu.Control.Parameter { name = "UserOutfit" } },
+                new VRCExpressionsMenu.Control { name = "Local Smoothing", type = VRCExpressionsMenu.Control.ControlType.RadialPuppet, subParameters = new[] { new VRCExpressionsMenu.Control.Parameter { name = "Smoothing/Local" } } },
+            };
+            desc.expressionsMenu = menu;
+
+            var plan = FaceTrackingMigration.Inspect(root.transform);
+            Assert.IsTrue(plan.HasAnything);
+            Assert.AreEqual(1, plan.Objects.Count);
+            Assert.AreEqual(2, plan.Parameters.Count);
+            Assert.AreEqual(9, plan.FreedSyncedBits);
+            Assert.AreEqual(1, plan.Layers.Count);
+            Assert.AreEqual(1, plan.Menus.Count);
+            Assert.GreaterOrEqual(plan.SummaryLines().Count, 4);
+
+            string err = FaceTrackingMigration.Execute(root.transform, plan, addNative: false);
+            Assert.IsNull(err);
+
+            Assert.IsNull(root.transform.Find("VF_SRanipal_VRCFT"));
+            CollectionAssert.AreEqual(new[] { "UserOutfit" }, desc.expressionParameters.parameters.Select(p => p.name).ToArray());
+            CollectionAssert.AreEqual(new[] { "Outfit" }, fx.layers.Select(l => l.name).ToArray());
+            CollectionAssert.AreEqual(new[] { "Toggle Outfit" }, menu.controls.Select(c => c.name).ToArray());
+
+            Undo.PerformUndo();
+            Assert.IsNotNull(root.transform.Find("VF_SRanipal_VRCFT"), "Undo restores removed legacy object");
+            Assert.AreEqual(3, desc.expressionParameters.parameters.Length, "Undo restores expression parameters");
+            Assert.AreEqual(2, fx.layers.Length, "Undo restores FX layers");
+            Assert.AreEqual(2, menu.controls.Count, "Undo restores menu controls");
+        }
+
+        [Test]
+        public void NativeFxGuardUsesZeroSyncedBitsAndGatesExpressionsBlinksAndEarMouth()
+        {
+            var root = new GameObject("GuardAvatar"); owned.Add(root);
+            var jaw = new GameObject("Jaw").transform; jaw.SetParent(root.transform, false);
+            var body = new GameObject("Body").AddComponent<SkinnedMeshRenderer>();
+            body.transform.SetParent(root.transform, false);
+            body.sharedMesh = MakeMesh("Blink_L", "Smile_L", "EarsDown");
+
+            var fx = new AnimatorController { name = "FX" }; owned.Add(fx);
+            fx.AddParameter("GestureLeft", AnimatorControllerParameterType.Int);
+
+            // Layer 1: hand-gesture expression layer moving Smile_L.
+            var exprMachine = new AnimatorStateMachine { name = "LeftHand" }; owned.Add(exprMachine);
+            var exprRest = exprMachine.AddState("Idle");
+            var exprSmile = exprMachine.AddState("Victory");
+            var smileClip = new AnimationClip { name = "VictorySmile" }; owned.Add(smileClip);
+            AnimationUtility.SetEditorCurve(smileClip, EditorCurveBinding.FloatCurve("Body", typeof(SkinnedMeshRenderer), "blendShape.Smile_L"), AnimationCurve.Constant(0, 1, 100));
+            exprSmile.motion = smileClip;
+            var toSmile = exprRest.AddTransition(exprSmile);
+            toSmile.AddCondition(AnimatorConditionMode.Equals, 2, "GestureLeft");
+
+            // Layer 2: blink layer.
+            var blinkMachine = new AnimatorStateMachine { name = "Blink" }; owned.Add(blinkMachine);
+            var open = blinkMachine.AddState("Open");
+            var closed = blinkMachine.AddState("Closed");
+            var blinkClip = new AnimationClip { name = "Blink" }; owned.Add(blinkClip);
+            AnimationUtility.SetEditorCurve(blinkClip, EditorCurveBinding.FloatCurve("Body", typeof(SkinnedMeshRenderer), "blendShape.Blink_L"), AnimationCurve.Constant(0, 1, 100));
+            closed.motion = blinkClip;
+            open.AddTransition(closed);
+
+            // Layer 3: ear-gesture layer that also rotates the Jaw bone (like Rexouium's right fist).
+            var earMachine = new AnimatorStateMachine { name = "Ears" }; owned.Add(earMachine);
+            var earRest = earMachine.AddState("Neutral");
+            var earFist = earMachine.AddState("FistEars");
+            var earClip = new AnimationClip { name = "EarAndJaw" }; owned.Add(earClip);
+            AnimationUtility.SetEditorCurve(earClip, EditorCurveBinding.FloatCurve("Body", typeof(SkinnedMeshRenderer), "blendShape.EarsDown"), AnimationCurve.Constant(0, 1, 100));
+            AnimationUtility.SetEditorCurve(earClip, EditorCurveBinding.FloatCurve("Jaw", typeof(Transform), "localEulerAnglesRaw.x"), AnimationCurve.Constant(0, 1, 25));
+            earFist.motion = earClip;
+            var toFist = earRest.AddTransition(earFist);
+            toFist.AddCondition(AnimatorConditionMode.Equals, 1, "GestureLeft");
+
+            fx.layers = new[]
+            {
+                new AnimatorControllerLayer { name = "LeftHand", defaultWeight = 1f, stateMachine = exprMachine },
+                new AnimatorControllerLayer { name = "Blink", defaultWeight = 1f, stateMachine = blinkMachine },
+                new AnimatorControllerLayer { name = "Ears", defaultWeight = 1f, stateMachine = earMachine },
+            };
+
+            var (gated, quieted) = FaceTrackingNativeBuild.GateNativeFx(fx, "Body", body.sharedMesh, root.transform, new HashSet<string> { "Blink_L" });
+
+            Assert.AreEqual(1, gated, "expression layer gated on UserFaceTracking");
+            Assert.IsTrue(toSmile.conditions.Any(c => c.parameter == FaceTrackingNativeBuild.UserFaceTracking && c.mode == AnimatorConditionMode.IfNot));
+            Assert.IsTrue(exprMachine.anyStateTransitions.Any(t => t.destinationState == exprRest && t.conditions.Any(c => c.parameter == FaceTrackingNativeBuild.UserFaceTracking && c.mode == AnimatorConditionMode.If)));
+            Assert.IsTrue(open.transitions[0].conditions.Any(c => c.parameter == FaceTrackingNativeBuild.UserEyeTracking && c.mode == AnimatorConditionMode.IfNot), "blink gated on UserEyeTracking");
+            Assert.AreEqual(1, quieted, "ear gesture state wrapped to quiet jaw while tracking");
+            Assert.IsInstanceOf<BlendTree>(earFist.motion);
+            Assert.AreEqual(FaceTrackingNativeBuild.NativeLipQuiet, ((BlendTree)earFist.motion).blendParameter);
+            Assert.IsTrue(fx.layers.Any(l => l.name == "My Avatar FT - Mouth Quiet"), "local+remote non-synced LipQuiet driver layer added");
+        }
+
+        [Test]
+        public void PerformanceRankThresholdsMatchVrchatSdkSpec()
+        {
+            Assert.AreEqual("Excellent", FaceTrackingNative.PerformanceRank(2000, 10));
+            Assert.AreEqual("Good", FaceTrackingNative.PerformanceRank(2001, 10));
+            Assert.AreEqual("Good", FaceTrackingNative.PerformanceRank(100, 20));
+            Assert.AreEqual("Medium", FaceTrackingNative.PerformanceRank(4001, 10));
+            Assert.AreEqual("Poor", FaceTrackingNative.PerformanceRank(8001, 10));
+            Assert.AreEqual("Very Poor", FaceTrackingNative.PerformanceRank(16001, 10));
+            Assert.AreEqual("Very Poor", FaceTrackingNative.PerformanceRank(100, 41));
+        }
+    }
+}
