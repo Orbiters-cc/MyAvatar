@@ -8,13 +8,17 @@ namespace Orbiters.MyAvatar.Editor.FaceTracking
     internal sealed class FaceTrackingStandard
     {
         public readonly string Id, Label, Prefab;
-        // Synced parameter bits the template adds (its parameters asset, counted for 7.0.5).
-        public readonly int Bits;
+        // Synced parameter bits the template adds (its parameters asset, counted for 7.0.5), split by part so a lips-only
+        // or eyes-only face estimates its real bit cost even before Adjerry91's package is installed.
+        public readonly int Bits, BaseBits, EyesBits, MouthBits;
         // The shapes that make the face move: an avatar that has most of them is worth setting up.
         public readonly string[] Core;
 
-        private FaceTrackingStandard(string id, string label, string prefab, int bits, string[] core)
-        { Id = id; Label = label; Prefab = prefab; Bits = bits; Core = core; }
+        private FaceTrackingStandard(string id, string label, string prefab, int bits, int baseBits, int eyesBits, int mouthBits, string[] core)
+        { Id = id; Label = label; Prefab = prefab; Bits = bits; BaseBits = baseBits; EyesBits = eyesBits; MouthBits = mouthBits; Core = core; }
+
+        /// <summary>Estimated synced bits when <paramref name="eyes"/> and/or <paramref name="mouth"/> shapes are present.</summary>
+        public int BitsFor(bool eyes, bool mouth) => BaseBits + (eyes ? EyesBits : 0) + (mouth ? MouthBits : 0);
 
         private static string[] Sided(params string[] names) =>
             names.SelectMany(n => n.Contains("{S}") ? new[] { n.Replace("{S}", "Left"), n.Replace("{S}", "Right") } : new[] { n }).ToArray();
@@ -23,17 +27,17 @@ namespace Orbiters.MyAvatar.Editor.FaceTracking
             "JawOpen", "MouthClosed", "JawLeft", "JawRight", "JawForward", "MouthLeft", "MouthRight", "MouthSmile{S}", "MouthFrown{S}",
             "MouthUpperUp{S}", "MouthLowerDown", "MouthStretch{S}", "LipFunnel", "LipPucker", "LipSuckUpper", "LipSuckLower", "CheekPuff{S}");
 
-        public static readonly FaceTrackingStandard UnifiedExpressions = new FaceTrackingStandard("UE", "Unified Expressions", "VF_UE_VRCFT", 167,
+        public static readonly FaceTrackingStandard UnifiedExpressions = new FaceTrackingStandard("UE", "Unified Expressions", "VF_UE_VRCFT", 167, 5, 59, 103,
             UeCore.Append("TongueOut").ToArray());
         public static readonly FaceTrackingStandard UnifiedExpressionsTongueSteps = new FaceTrackingStandard("UE_TongueSteps", "Unified Expressions (tongue steps)",
-            "VF_UE_TongueSteps_VRCFT", 167, UeCore.Append("TongueOutStep1").ToArray());
-        public static readonly FaceTrackingStandard ARKit = new FaceTrackingStandard("ARKit", "ARKit (Perfect Sync)", "VF_ARKit_VRCFT", 141,
+            "VF_UE_TongueSteps_VRCFT", 167, 5, 59, 103, UeCore.Append("TongueOutStep1").ToArray());
+        public static readonly FaceTrackingStandard ARKit = new FaceTrackingStandard("ARKit", "ARKit (Perfect Sync)", "VF_ARKit_VRCFT", 141, 5, 55, 81,
             Sided("browDown{S}", "browInnerUp", "browOuterUp{S}", "cheekPuff", "cheekSquint{S}", "eyeBlink{S}", "eyeLookDown{S}", "eyeLookIn{S}",
                 "eyeLookOut{S}", "eyeLookUp{S}", "eyeSquint{S}", "eyeWide{S}", "jawForward", "jawLeft", "jawOpen", "jawRight", "mouthClose",
                 "mouthDimple{S}", "mouthFrown{S}", "mouthFunnel", "mouthLeft", "mouthLowerDown{S}", "mouthPress{S}", "mouthPucker", "mouthRight",
                 "mouthRollLower", "mouthRollUpper", "mouthShrugLower", "mouthShrugUpper", "mouthSmile{S}", "mouthStretch{S}", "mouthUpperUp{S}",
                 "noseSneer{S}", "tongueOut"));
-        public static readonly FaceTrackingStandard SRanipal = new FaceTrackingStandard("SRanipal", "SRanipal", "VF_SRanipal_VRCFT", 138,
+        public static readonly FaceTrackingStandard SRanipal = new FaceTrackingStandard("SRanipal", "SRanipal", "VF_SRanipal_VRCFT", 138, 5, 51, 82,
             Sided("Eye_{S}_Blink", "Eye_{S}_Wide", "Eye_{S}_squeeze", "Eye_{S}_Up", "Eye_{S}_Down", "Eye_{S}_Left", "Eye_{S}_Right",
                 "Jaw_Open", "Jaw_Forward", "Jaw_Left", "Jaw_Right", "Mouth_Ape_Shape", "Mouth_Upper_{S}", "Mouth_Lower_{S}",
                 "Mouth_Upper_Overturn", "Mouth_Lower_Overturn", "Mouth_Pout", "Mouth_Smile_{S}", "Mouth_Sad_{S}", "Cheek_Puff_{S}", "Cheek_Suck",
@@ -66,43 +70,48 @@ namespace Orbiters.MyAvatar.Editor.FaceTracking
             ("EyeLookInRight|eyeLookInRight|Eye_Right_Left", "EyeLookInRight|EyeLookIn_R|EyeLookLeft_R|LookLeft_R"),
             ("EyeLookOutLeft|eyeLookOutLeft|Eye_Left_Left", "EyeLookOutLeft|EyeLookOut_L|EyeLookLeft_L|LookLeft_L"),
             ("EyeLookOutRight|eyeLookOutRight|Eye_Right_Right", "EyeLookOutRight|EyeLookOut_R|EyeLookRight_R|LookRight_R"),
-            ("Eye_{S}_Dilation", "EyeDilation{S}|PupilsBig{S}|PupilDilation{S}|PupilBig{S}"),
-            ("Eye_{S}_Constrict", "EyeConstrict{S}|PupilsSmall{S}|PupilConstrict{S}|PupilSmall{S}"),
+            ("EyeDilation{S}|Eye_{S}_Dilation", "EyeDilation{S}|PupilsBig{S}|PupilDilation{S}|PupilBig{S}|EyeDilation|PupilsBig|PupilDilation"),
+            ("EyeConstrict{S}|Eye_{S}_Constrict", "EyeConstrict{S}|PupilsSmall{S}|PupilConstrict{S}|PupilSmall{S}|EyeConstrict|PupilsSmall|PupilConstrict"),
             ("EyeDilation", "EyeDilation|PupilsBig|PupilDilation"),
             ("EyeConstrict", "EyeConstrict|PupilsSmall|PupilConstrict"),
-            ("BrowDown{S}|browDown{S}", "BrowDown{S}|BrowLower{S}|BrowAngry{S}"),
+            ("BrowLowerer{S}|BrowDown{S}|browDown{S}", "BrowLowerer{S}|BrowDown{S}|BrowLower{S}|BrowAngry{S}|BrowDown"),
+            ("BrowPinch{S}", "BrowPinch{S}|BrowDown{S}|BrowLower{S}|BrowAngry{S}|BrowDown"),
+            ("BrowInnerUp{S}", "BrowInnerUp{S}|BrowInnerUp|BrowUp{S}|BrowUp|BrowsUp|BrowInnerRaise"),
             ("BrowInnerUp|browInnerUp", "BrowInnerUp|BrowUp|BrowsUp|BrowInnerRaise"),
-            ("BrowOuterUp{S}|browOuterUp{S}", "BrowOuterUp{S}|BrowUp{S}|BrowRaise{S}"),
+            ("BrowOuterUp{S}|browOuterUp{S}", "BrowOuterUp{S}|BrowUp{S}|BrowUp|BrowRaise{S}"),
             ("JawOpen|jawOpen|Jaw_Open", "JawOpen"),
             ("JawLeft|jawLeft|Jaw_Left", "JawLeft"),
             ("JawRight|jawRight|Jaw_Right", "JawRight"),
             ("JawForward|jawForward|Jaw_Forward", "JawForward|JawFoward"),
             ("MouthClosed|mouthClose|Mouth_Ape_Shape", "MouthClosed|MouthClose|MouthApeShape|MouthApe"),
-            ("MouthSmile{S}|mouthSmile{S}|Mouth_Smile_{S}", "MouthSmile{S}|LipSmile{S}|Smile{S}"),
+            ("MouthCornerPull{S}|MouthSmile{S}|mouthSmile{S}|Mouth_Smile_{S}", "MouthCornerPull{S}|MouthSmile{S}|LipSmile{S}|Smile{S}"),
+            ("MouthCornerSlant{S}", "MouthCornerSlant{S}|MouthSmile{S}|LipSmile{S}|Smile{S}"),
             ("MouthFrown{S}|mouthFrown{S}|Mouth_Sad_{S}", "MouthFrown{S}|LipFrown{S}|MouthSad{S}|Frown{S}"),
             ("MouthUpperUp{S}|mouthUpperUp{S}|Mouth_Upper_Up{S}", "MouthUpperUp{S}|UpperLipUp{S}|LipCornerTopUp{S}"),
-            ("mouthLowerDown{S}|Mouth_Lower_Down{S}", "MouthLowerDown{S}|LowerLipDown{S}|LipCornerLowDown{S}"),
+            ("MouthLowerDown{S}|mouthLowerDown{S}|Mouth_Lower_Down{S}", "MouthLowerDown{S}|LowerLipDown{S}|LipCornerLowDown{S}"),
             ("MouthLowerDown", "MouthLowerDown|LowerLipDown"),
             ("MouthLeft|mouthLeft", "MouthLeft|MouthMoveLeft"),
             ("MouthRight|mouthRight", "MouthRight|MouthMoveRight"),
-            ("Mouth_Upper_{S}", "MouthUpper{S}|UpperLip{S}"),
-            ("Mouth_Lower_{S}", "MouthLower{S}|LowerLip{S}"),
-            ("Mouth_Upper_Overturn", "MouthUpperOverturn|UpperLipRollOut|UpperLipOverturn|LipFunnelUpper"),
-            ("Mouth_Lower_Overturn", "MouthLowerOverturn|LowerLipRollOut|LowerLipOverturn|LipFunnelLower"),
-            ("LipSuckUpper|mouthRollUpper|Mouth_Upper_Inside", "LipSuckUpper|MouthRollUpper|MouthUpperInside|UpperLipIn|UpperLipInside"),
-            ("LipSuckLower|mouthRollLower|Mouth_Lower_Inside", "LipSuckLower|MouthRollLower|MouthLowerInside|LowerLipIn|LowerLipInside"),
+            ("MouthUpper{S}|Mouth_Upper_{S}", "MouthUpper{S}|UpperLip{S}"),
+            ("MouthLower{S}|Mouth_Lower_{S}", "MouthLower{S}|LowerLip{S}"),
+            ("LipFunnelUpper{S}|Mouth_Upper_Overturn", "LipFunnelUpper{S}|LipFunnelUpper|MouthUpperOverturn|UpperLipRollOut|UpperLipOverturn|LipFunnel|MouthFunnel|Funnel"),
+            ("LipFunnelLower{S}|Mouth_Lower_Overturn", "LipFunnelLower{S}|LipFunnelLower|MouthLowerOverturn|LowerLipRollOut|LowerLipOverturn|LipFunnel|MouthFunnel|Funnel"),
+            ("LipSuckUpper{S}|LipSuckUpper|mouthRollUpper|Mouth_Upper_Inside", "LipSuckUpper{S}|LipSuckUpper|MouthRollUpper|MouthUpperInside|UpperLipIn|UpperLipInside"),
+            ("LipSuckLower{S}|LipSuckLower|mouthRollLower|Mouth_Lower_Inside", "LipSuckLower{S}|LipSuckLower|MouthRollLower|MouthLowerInside|LowerLipIn|LowerLipInside"),
             ("Mouth_Lower_Overlay", "MouthLowerOverlay|LowerLipUp|LowerLipOverlay"),
             ("LipFunnel|mouthFunnel", "LipFunnel|MouthFunnel|Funnel"),
+            ("LipPuckerUpper{S}", "LipPuckerUpper{S}|LipPuckerUpper|LipPucker|MouthPucker|MouthPout|PoutPucker|Pout|Pucker"),
+            ("LipPuckerLower{S}", "LipPuckerLower{S}|LipPuckerLower|LipPucker|MouthPucker|MouthPout|PoutPucker|Pout|Pucker"),
             ("LipPucker|mouthPucker|Mouth_Pout", "LipPucker|MouthPucker|MouthPout|PoutPucker|Pout|Pucker"),
             ("MouthStretch{S}|mouthStretch{S}", "MouthStretch{S}|LipStretch{S}"),
             ("MouthDimple{S}|mouthDimple{S}", "MouthDimple{S}|Dimple{S}"),
-            ("MouthPress|mouthPressLeft", "MouthPress{S}|MouthPress"),
+            ("MouthPress{S}|MouthPress|mouthPressLeft", "MouthPress{S}|MouthPress"),
             ("mouthPressRight", "MouthPress{S}|MouthPress"),
             ("MouthRaiserUpper|mouthShrugUpper", "MouthRaiserUpper|MouthShrugUpper"),
-            ("MouthRaiserLower|mouthShrugLower", "MouthRaiserLower|MouthShrugLower"),
+            ("MouthRaiserLower|mouthShrugLower", "MouthRaiserLower|MouthShrugLower|LowerLipUp|MouthLowerOverlay"),
             ("CheekPuff{S}|Cheek_Puff_{S}", "CheekPuff{S}|CheeksPuff{S}"),
             ("cheekPuff", "CheekPuff|CheeksPuff"),
-            ("CheekSuck{S}", "CheekSuck{S}|CheeksIn{S}|CheekIn{S}"),
+            ("CheekSuck{S}", "CheekSuck{S}|CheeksIn{S}|CheekIn{S}|CheeksIn|CheekIn"),
             ("Cheek_Suck", "CheekSuck|CheeksIn|CheekIn"),
             ("CheekSquint{S}|cheekSquint{S}", "CheekSquint{S}|CheekRaise{S}"),
             ("NoseSneer{S}|noseSneer{S}", "NoseSneer{S}|NoseSnarl{S}|NoseSneer|NoseSnarl"),

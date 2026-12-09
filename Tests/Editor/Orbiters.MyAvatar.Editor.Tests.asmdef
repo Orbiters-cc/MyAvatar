@@ -6,6 +6,7 @@
   "overrideReferences": true,
   "precompiledReferences": ["nunit.framework.dll", "Newtonsoft.Json.dll", "VRCSDKBase.dll", "VRCSDK3A.dll", "VRC.Dynamics.dll", "VRC.SDK3.Dynamics.PhysBone.dll"],
   "versionDefines": [
-    { "name": "com.vrchat.core.vpm-resolver", "expression": "0.1.0", "define": "MYAVATAR_VPM" }
+    { "name": "com.vrchat.core.vpm-resolver", "expression": "0.1.0", "define": "MYAVATAR_VPM" },
+    { "name": "com.vrchat.avatars", "expression": "3.10.6", "define": "MYAVATAR_VRCSDK_3_10_6_OR_NEWER" }
   ]
 }

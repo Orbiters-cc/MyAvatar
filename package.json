@@ -53,6 +53,12 @@
         ]
       },
       {
+        "url": "https://vcc.pawlygon.net/index.json",
+        "packages": [
+          "net.pawlygon.vrc-facetracking"
+        ]
+      },
+      {
         "url": "https://adjerry91.github.io/VRCFaceTracking-Templates/index.json",
         "packages": [
           "adjerry91.vrcft.templates"
@@ -114,9 +120,14 @@
         "displayName": "AudioLink",
         "reason": "Tests the avatar's audio-reactive materials in the editor."
       },
+      "net.pawlygon.vrc-facetracking": {
+        "version": ">=2.3.0 <3.0.0",
+        "displayName": "Pawlygon VRC Facetracking",
+        "reason": "Sets up VRChat's native face tracking (0 synced parameter bits) non-destructively at upload."
+      },
       "adjerry91.vrcft.templates": {
         "displayName": "Adjerry91’s Face Tracking Templates",
-        "reason": "Animates the face's blendshapes from VRCFaceTracking: My Avatar sets it up in one click when the face has the blendshapes for it."
+        "reason": "Legacy OSC face tracking template for VRCFaceTracking: uses synced parameter bits and VRCFury when native face tracking is not used."
       },
       "gogoloco": {
         "displayName": "GoGoLoco",

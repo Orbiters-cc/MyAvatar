@@ -2,6 +2,33 @@
 
 My Avatar works with the projects below. It does not ship them: each is installed through the VRChat Creator Companion (VPM) or Unity's package manager, under its own license. What ships with My Avatar: the menu editor's Action Menu view and menu icons, from Gesture Manager (MIT License), the thumbnail fonts at the end, under the SIL Open Font License, and GoGoLoco's logo, which names GoGoLoco in the Locomotion section (see GoGoLoco). AlterMesh, the mesh simplifier behind Fewer polygons, derived from Meshia Mesh Simplification (MIT License), ships with Orbiters Toolkit, which My Avatar needs.
 
+## Pawlygon VRC Facetracking
+Native VRChat face tracking setup (0 synced parameter bits by default) is provided by Pawlygon VRC Facetracking. My Avatar downloads it from its official VPM repository (https://vcc.pawlygon.net/index.json) when you choose native face tracking in the Face tracking section; it does not ship or modify its files.
+https://github.com/PawlygonStudio/VRC-Facetracking
+```
+MIT License
+
+Copyright (c) 2024 Choki
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
 ## Adjerry91’s Face Tracking Templates
 Face tracking blendshapes are animated by Adjerry91’s Face Tracking Templates. My Avatar downloads them through VPM and sets them up when you choose Add in the Face tracking section; it does not ship or modify them. Products utilizing this project must include visible credit on their store or product page: “Face tracking blendshapes are animated by Adjerry91’s Face Tracking Templates” with a link to https://github.com/Adjerry91/VRCFaceTracking-Templates. The package also includes its own license agreement (License folder, credit required).
 https://github.com/Adjerry91/VRCFaceTracking-Templates
