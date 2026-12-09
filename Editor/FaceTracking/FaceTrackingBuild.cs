@@ -142,7 +142,7 @@ namespace Orbiters.MyAvatar.Editor.FaceTracking
 
             public bool OnPreprocessAvatar(GameObject avatar)
             {
-                var marker = avatar.GetComponentInChildren<MyAvatarFaceTracking>(true);
+                var marker = avatar.GetComponentsInChildren<MyAvatarFaceTracking>(true).FirstOrDefault(m => !FaceTrackingNative.IsEditorOnly(m.transform, avatar.transform));
                 var planned = BuildContext.For(avatar).State<Planned>();
                 planned.Plan = null;
                 if (marker == null || marker.mode == FaceTrackingMode.Native) return true;
@@ -189,14 +189,14 @@ namespace Orbiters.MyAvatar.Editor.FaceTracking
                 {
                     if (!nativePlan.GuardAvatarAnimations || nativePlan.Face == null) return true;
                     var nativeDesc = avatar.GetComponent<VRCAvatarDescriptor>();
-                    AnimatorController NativeFx() => nativeDesc != null ? nativeDesc.baseAnimationLayers.FirstOrDefault(l => l.type == VRCAvatarDescriptor.AnimLayerType.FX).animatorController as AnimatorController : null;
+                    AnimatorController NativeFx() => nativeDesc != null ? nativeDesc.baseAnimationLayers?.FirstOrDefault(l => l.type == VRCAvatarDescriptor.AnimLayerType.FX).animatorController as AnimatorController : null;
                     var nativeFx = NativeFx();
                     if (nativeFx == null) return true;
                     if (!Editable(nativeFx)) { _ = context.Animations; nativeFx = NativeFx(); }
                     if (nativeFx == null || !Editable(nativeFx))
                     {
-                        Debug.LogWarning("[My Avatar] Native face tracking: the FX controller “" + (nativeFx != null ? nativeFx.name : "") + "” could not be copied for this build, so its gestures and blinks were left as they are.");
-                        return true;
+                        Debug.LogError("[My Avatar] Native face tracking: the FX controller “" + (nativeFx != null ? nativeFx.name : "") + "” could not be copied for this build, so the requested animation guards could not be applied.");
+                        return false;
                     }
                     var (nativeGated, nativeQuieted) = FaceTrackingNativeBuild.GateNativeFx(nativeFx, nativePlan.FacePath, nativePlan.Face, nativePlan.Root, nativePlan.TrackedShapes);
                     if (nativeGated > 0 || nativeQuieted > 0)
@@ -420,7 +420,7 @@ namespace Orbiters.MyAvatar.Editor.FaceTracking
                     if (shapes.Count == 0) continue;
 
                     bool alreadyFaceGuarded = transitions.Any(t => t.conditions.Any(c =>
-                        c.parameter == FaceTrackingNativeBuild.UserFaceTracking || c.parameter == ExpressionsDisabled));
+                        c.parameter == FaceTrackingNativeBuild.UserFaceTracking));
                     bool expression = shapes.Any(tracked.Contains) || shapes.Any(s => !IsBlink(s) && !BodyPart(s));
                     var rest = machine.defaultState;
                     if (!alreadyFaceGuarded && expression && rest != null && transitions.Any(t => t.conditions.Any(c => GestureParameters.Contains(c.parameter))))
@@ -445,7 +445,7 @@ namespace Orbiters.MyAvatar.Editor.FaceTracking
 
                     foreach (var transition in transitions.Where(t => t.destinationState != null && Raised(t.destinationState.motion, plan.FacePath).Any(blinks.Contains)))
                     {
-                        if (transition.conditions.Any(c => c.parameter == FaceTrackingNativeBuild.UserEyeTracking || c.parameter == EyeTracking)) continue;
+                        if (transition.conditions.Any(c => c.parameter == FaceTrackingNativeBuild.UserEyeTracking)) continue;
                         touchedEyeParam = true;
                         Require(transition, AnimatorConditionMode.IfNot, 0, FaceTrackingNativeBuild.UserEyeTracking);
                     }

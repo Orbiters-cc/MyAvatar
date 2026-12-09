@@ -8,7 +8,7 @@ namespace Orbiters.MyAvatar.Editor.FaceTracking
     internal sealed class FaceTrackingStandard
     {
         public readonly string Id, Label, Prefab;
-        // Synced parameter bits the template adds (its parameters asset, counted for 7.0.5), split by part so a lips-only
+        // Synced parameter bits the template adds (all merged 7.0.5 parameter assets, including the debug prefab), split by part so a lips-only
         // or eyes-only face estimates its real bit cost even before Adjerry91's package is installed.
         public readonly int Bits, BaseBits, EyesBits, MouthBits;
         // The shapes that make the face move: an avatar that has most of them is worth setting up.
@@ -27,17 +27,17 @@ namespace Orbiters.MyAvatar.Editor.FaceTracking
             "JawOpen", "MouthClosed", "JawLeft", "JawRight", "JawForward", "MouthLeft", "MouthRight", "MouthSmile{S}", "MouthFrown{S}",
             "MouthUpperUp{S}", "MouthLowerDown", "MouthStretch{S}", "LipFunnel", "LipPucker", "LipSuckUpper", "LipSuckLower", "CheekPuff{S}");
 
-        public static readonly FaceTrackingStandard UnifiedExpressions = new FaceTrackingStandard("UE", "Unified Expressions", "VF_UE_VRCFT", 167, 5, 59, 103,
+        public static readonly FaceTrackingStandard UnifiedExpressions = new FaceTrackingStandard("UE", "Unified Expressions", "VF_UE_VRCFT", 168, 6, 59, 103,
             UeCore.Append("TongueOut").ToArray());
         public static readonly FaceTrackingStandard UnifiedExpressionsTongueSteps = new FaceTrackingStandard("UE_TongueSteps", "Unified Expressions (tongue steps)",
-            "VF_UE_TongueSteps_VRCFT", 167, 5, 59, 103, UeCore.Append("TongueOutStep1").ToArray());
-        public static readonly FaceTrackingStandard ARKit = new FaceTrackingStandard("ARKit", "ARKit (Perfect Sync)", "VF_ARKit_VRCFT", 141, 5, 55, 81,
+            "VF_UE_TongueSteps_VRCFT", 168, 6, 59, 103, UeCore.Append("TongueOutStep1").ToArray());
+        public static readonly FaceTrackingStandard ARKit = new FaceTrackingStandard("ARKit", "ARKit (Perfect Sync)", "VF_ARKit_VRCFT", 142, 6, 55, 81,
             Sided("browDown{S}", "browInnerUp", "browOuterUp{S}", "cheekPuff", "cheekSquint{S}", "eyeBlink{S}", "eyeLookDown{S}", "eyeLookIn{S}",
                 "eyeLookOut{S}", "eyeLookUp{S}", "eyeSquint{S}", "eyeWide{S}", "jawForward", "jawLeft", "jawOpen", "jawRight", "mouthClose",
                 "mouthDimple{S}", "mouthFrown{S}", "mouthFunnel", "mouthLeft", "mouthLowerDown{S}", "mouthPress{S}", "mouthPucker", "mouthRight",
                 "mouthRollLower", "mouthRollUpper", "mouthShrugLower", "mouthShrugUpper", "mouthSmile{S}", "mouthStretch{S}", "mouthUpperUp{S}",
                 "noseSneer{S}", "tongueOut"));
-        public static readonly FaceTrackingStandard SRanipal = new FaceTrackingStandard("SRanipal", "SRanipal", "VF_SRanipal_VRCFT", 138, 5, 51, 82,
+        public static readonly FaceTrackingStandard SRanipal = new FaceTrackingStandard("SRanipal", "SRanipal", "VF_SRanipal_VRCFT", 139, 6, 51, 82,
             Sided("Eye_{S}_Blink", "Eye_{S}_Wide", "Eye_{S}_squeeze", "Eye_{S}_Up", "Eye_{S}_Down", "Eye_{S}_Left", "Eye_{S}_Right",
                 "Jaw_Open", "Jaw_Forward", "Jaw_Left", "Jaw_Right", "Mouth_Ape_Shape", "Mouth_Upper_{S}", "Mouth_Lower_{S}",
                 "Mouth_Upper_Overturn", "Mouth_Lower_Overturn", "Mouth_Pout", "Mouth_Smile_{S}", "Mouth_Sad_{S}", "Cheek_Puff_{S}", "Cheek_Suck",

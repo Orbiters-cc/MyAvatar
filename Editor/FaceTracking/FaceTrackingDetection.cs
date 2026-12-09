@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Text.RegularExpressions;
 using Orbiters.Toolkit.Editor.VRChat.Parameters;
+using Orbiters.Toolkit.Editor.VRChat;
 using UnityEditor;
 using UnityEditor.Animations;
 using UnityEngine;
@@ -33,6 +34,7 @@ namespace Orbiters.MyAvatar.Editor.FaceTracking
         public int NativeMappedKeys;
         /// <summary>Computed extra synced parameter bits the legacy Adjerry91 template would add on this avatar.</summary>
         public int LegacyExtraBits;
+        public bool MeasuredTemplate;
         /// <summary>Synced parameter bits this avatar currently uses (before compression).</summary>
         public int CurrentSyncedBits;
         /// <summary>Remaining synced bits out of 256 if the legacy template were added (negative when over limit).</summary>
@@ -41,6 +43,7 @@ namespace Orbiters.MyAvatar.Editor.FaceTracking
 
         // Worth setting up when one part has most of its shapes: a face made for lip tracking only (or eyes only) still moves.
         public bool Ready => Standard != null && (Eyes.Ready || Mouth.Ready);
+        public bool NativeReady => NativeMappedKeys > 0;
         public bool SetUp => Ours != null || Existing != null;
         public bool IsNative => Ours != null && Ours.mode == FaceTrackingMode.Native;
         public bool IsLegacy => Ours != null && Ours.mode == FaceTrackingMode.Legacy;
@@ -72,7 +75,7 @@ namespace Orbiters.MyAvatar.Editor.FaceTracking
         internal static string TemplatesVersion => UnityEditor.PackageManager.PackageInfo.FindForAssetPath(PackageFolder)?.version;
         internal const string Credit = "Face tracking blendshapes are animated by Adjerry91’s Face Tracking Templates";
         // VRCFaceTracking's parameters: "v2/JawOpen", "FT/v2/EyeLidLeft", and the tracking state flags.
-        private static readonly Regex TrackingParameter = new Regex(@"(^|/)v2/|^(Eye|Lip|Expression)TrackingActive$", RegexOptions.CultureInvariant);
+        private static readonly Regex TrackingParameter = new Regex(@"^(?:FT/)?v2/", RegexOptions.CultureInvariant);
 
         internal static bool TemplatesInstalled => AssetDatabase.IsValidFolder(PackageFolder);
 
@@ -104,7 +107,11 @@ namespace Orbiters.MyAvatar.Editor.FaceTracking
             report.NativeMappedKeys = FaceTrackingNativeKeys.ResolveAll(rawShapes, useAllKeys: true).Count;
             if (report.Standard != null)
             {
-                report.CurrentSyncedBits = AvatarParameterBudget.Estimate(root.gameObject).TotalBeforeCompression;
+                var budget = AvatarParameterBudget.Estimate(root.gameObject);
+                var descriptor = root.GetComponent<VRCAvatarDescriptor>();
+                var parameters = descriptor != null && descriptor.customExpressions ? descriptor.expressionParameters : null;
+                int descriptorBits = parameters?.parameters?.Sum(FaceTrackingFeatureSet.SyncedCost) ?? 0;
+                report.CurrentSyncedBits = budget.TotalBeforeCompression - budget.DescriptorBits + descriptorBits;
                 report.LegacyExtraBits = EstimateLegacyExtraBits(root, report);
             }
             return report;
@@ -132,35 +139,29 @@ namespace Orbiters.MyAvatar.Editor.FaceTracking
                 var prefab = guid != null ? AssetDatabase.LoadAssetAtPath<GameObject>(AssetDatabase.GUIDToAssetPath(guid)) : null;
                 if (prefab != null)
                 {
-                    var trackable = report.Trackable;
-                    var seen = new HashSet<string>(StringComparer.Ordinal);
+                    report.MeasuredTemplate = true;
+                    foreach (var (feature, asset) in FaceTrackingFeatureSet.ControllerAssets(root.gameObject))
+                        foreach (var p in asset.parameters ?? Array.Empty<VRCExpressionParameters.Parameter>())
+                            if (p != null && AvatarParameterBudget.IsSynced(p) && VrcFury.IsGlobalParameter(feature, p.name))
+                                existingSynced.Add(p.name);
                     int bits = 0;
-                    foreach (var p in FaceTrackingFeatureSet.Parameters(prefab))
+                    foreach (var group in FaceTrackingFeatureSet.ControllerAssets(prefab).GroupBy(pair => pair.feature))
                     {
-                        if (p == null || string.IsNullOrEmpty(p.name) || !AvatarParameterBudget.IsSynced(p)) continue;
-                        if (!FaceTrackingFeatureSet.Kept(p.name, trackable)) continue;
-                        if (!seen.Add(p.name) || existingSynced.Contains(p.name)) continue;
-                        bits += VRCExpressionParameters.TypeCost(p.valueType);
+                        var local = new HashSet<string>(StringComparer.Ordinal);
+                        foreach (var p in group.SelectMany(pair => pair.asset.parameters ?? Array.Empty<VRCExpressionParameters.Parameter>()))
+                        {
+                            if (p == null || string.IsNullOrEmpty(p.name) || !FaceTrackingFeatureSet.Kept(p.name, report.Trackable) ||
+                                !AvatarParameterBudget.IsSynced(p)) continue;
+                            var names = VrcFury.IsGlobalParameter(group.Key, p.name) ? existingSynced : local;
+                            if (names.Add(p.name)) bits += FaceTrackingFeatureSet.SyncedCost(p);
+                        }
                     }
                     return bits;
                 }
             }
 
-            // Package not installed yet: exact per-part count (measured from Adjerry91 7.0.5) minus overlapping synced globals.
-            int fallback = report.Standard.BitsFor(report.Eyes.Found > 0, report.Mouth.Found > 0);
-            if (descriptor != null && descriptor.customExpressions && descriptor.expressionParameters?.parameters != null)
-            {
-                var trackable = report.Trackable;
-                var seen = new HashSet<string>(StringComparer.Ordinal);
-                foreach (var p in descriptor.expressionParameters.parameters)
-                {
-                    if (p == null || string.IsNullOrEmpty(p.name) || !AvatarParameterBudget.IsSynced(p)) continue;
-                    if (!FaceTrackingMigration.IsLegacyParameterName(p.name)) continue;
-                    if (!FaceTrackingFeatureSet.Kept(p.name, trackable) || !seen.Add(p.name)) continue;
-                    fallback -= VRCExpressionParameters.TypeCost(p.valueType);
-                }
-            }
-            return Math.Max(0, fallback);
+            // The package version and global parameter names are unknown until it is installed.
+            return report.Standard.BitsFor(report.Eyes.Found > 0, report.Mouth.Found > 0);
         }
 
         // a/aTotal against b/bTotal: more of the standard usable first, then more of it found.
@@ -278,7 +279,6 @@ namespace Orbiters.MyAvatar.Editor.FaceTracking
 
         private static bool IsTemplateAsset(string path) => !string.IsNullOrEmpty(path) &&
             (path.StartsWith(PackageFolder + "/", StringComparison.Ordinal) ||
-             path.StartsWith("Assets/VRCFaceTracking/", StringComparison.Ordinal) ||
              path.StartsWith(FaceTrackingNative.PawlygonPackageFolder + "/Deprecated/", StringComparison.Ordinal));
     }
 }

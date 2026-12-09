@@ -74,6 +74,11 @@ namespace Orbiters.MyAvatar.Editor.FaceTracking
         }
 
 #if MYAVATAR_VRCSDK_3_10_6_OR_NEWER
+        // A later merge can add expressions after our tuning pass. Keep only a weak reference to
+        // each build clone, including when another callback aborts its build before final validation.
+        private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<GameObject, object> Tuned =
+            new System.Runtime.CompilerServices.ConditionalWeakTable<GameObject, object>();
+
         internal sealed class NativeTuningResult
         {
             public int Grins, Gains, WeightedShapes, CoupledShapes, DiagonalTongues, EyeWhite;
@@ -89,6 +94,8 @@ namespace Orbiters.MyAvatar.Editor.FaceTracking
                 (EyeWhite > 0 ? $" {EyeWhite} eye-white shapes eased." : "");
         }
 
+#endif
+
         // Before Pawlygon's FTDescriptorBuildHook (-11500).
         internal sealed class Prepare : IVRCSDKPreprocessAvatarCallback
         {
@@ -98,10 +105,28 @@ namespace Orbiters.MyAvatar.Editor.FaceTracking
             {
                 var planned = BuildContext.For(avatar).State<Planned>();
                 planned.Plan = null;
-                var marker = avatar.GetComponentInChildren<MyAvatarFaceTracking>(true);
-                if (marker == null || marker.mode != FaceTrackingMode.Native) return true;
+#if MYAVATAR_VRCSDK_3_10_6_OR_NEWER
+                Tuned.Remove(avatar);
+#endif
+                var markers = avatar.GetComponentsInChildren<MyAvatarFaceTracking>(true)
+                    .Where(m => !FaceTrackingNative.IsEditorOnly(m.transform, avatar.transform)).ToList();
+                var marker = markers.FirstOrDefault(m => m.mode == FaceTrackingMode.Native);
+                if (marker == null) return true;
+                string problem = FaceTrackingNative.SdkRequirementMessage() ?? FaceTrackingNative.TemplateProblem();
+                if (problem == null && (markers.Count != 1 || FaceTrackingNative.FindComponent(marker.gameObject, FaceTrackingNative.TypeFaceTracking) == null))
+                    problem = "Restore the Pawlygon native tracking prefab and keep one active tracking setup on this avatar.";
+                if (problem != null)
+                {
+                    Debug.LogError("[My Avatar] " + problem, avatar);
+                    return false;
+                }
 
                 var face = FaceTrackingSetup.CurrentFace(marker, avatar.transform);
+                if (face == null || EditorUtility.IsPersistent(avatar) || UnityEditor.SceneManagement.PrefabStageUtility.GetPrefabStage(avatar) != null)
+                {
+                    Debug.LogError("[My Avatar] Native tracking needs a build copy with a valid face mesh.", avatar);
+                    return false;
+                }
                 FaceTrackingNative.SyncNonAutoFillOverrides(marker.gameObject, avatar.transform, face, undo: false);
 
                 // Pawlygon's FTAvatarUtils.GetBuildComponents ignores MonoBehaviour.enabled; destroy Pupil Emulation
@@ -113,6 +138,13 @@ namespace Orbiters.MyAvatar.Editor.FaceTracking
                 }
 
                 var settings = FaceTrackingNative.ReadSettings(marker.gameObject);
+                // The upstream guard builder generates synced parameters for existing blink/lip readers even
+                // with its gesture menu off. Core tracking uses our receiver-side guards instead.
+                if (!settings.GuardGestures)
+                {
+                    var guards = FaceTrackingNative.FindComponent(marker.gameObject, FaceTrackingNative.TypeGuards);
+                    if (guards != null) Object.DestroyImmediate(guards);
+                }
                 planned.Plan = new NativePlan
                 {
                     FacePath = face != null ? AnimationUtility.CalculateTransformPath(face.transform, avatar.transform) : "",
@@ -127,6 +159,7 @@ namespace Orbiters.MyAvatar.Editor.FaceTracking
             }
         }
 
+#if MYAVATAR_VRCSDK_3_10_6_OR_NEWER
         // Right after Pawlygon (-11500), before NDMF (-11000) and VRCFury (-10000) blendshape optimizers.
         internal sealed class TuneDescriptor : IVRCSDKPreprocessAvatarCallback
         {
@@ -138,17 +171,46 @@ namespace Orbiters.MyAvatar.Editor.FaceTracking
                 var plan = planned.Plan;
                 if (plan == null) return true;
                 var descriptor = avatar.GetComponent<VRCAvatarDescriptor>();
-                if (descriptor == null || !descriptor.enableFaceTracking) return true;
+                if (descriptor == null || !descriptor.enableFaceTracking || descriptor.faceTrackingMeshes == null ||
+                    !descriptor.faceTrackingMeshes.Any(m => m != null && m.sharedMesh != null))
+                {
+                    Debug.LogError("[My Avatar] Pawlygon did not build a native face tracking mesh. Check the prefab and its mesh selection.", avatar);
+                    return false;
+                }
 
                 var result = ApplyTuning(descriptor, plan.Face, plan.Expressive, plan.TrackingStrength, plan.TongueMorphsEnabled);
                 CollectTrackedShapes(descriptor, plan.TrackedShapes);
                 EditorUtility.SetDirty(descriptor);
 
-                foreach (var warning in CollectExpressionWarnings(descriptor))
-                    Debug.LogWarning("[My Avatar] Native face tracking expression warning: " + warning, descriptor);
+                var warnings = CollectExpressionWarnings(descriptor);
+                if (warnings.Count > 0)
+                {
+                    Debug.LogError("[My Avatar] Native face tracking expressions failed SDK validation. " + string.Join(" ", warnings), descriptor);
+                    return false;
+                }
 
+                Tuned.GetValue(avatar, _ => new object());
                 Debug.Log($"[My Avatar] Native face tracking ({avatar.name}): {result}");
                 return true;
+            }
+        }
+
+        internal sealed class ValidateMergedDescriptor : IVRCSDKPreprocessAvatarCallback
+        {
+            public int callbackOrder => int.MaxValue;
+            public bool OnPreprocessAvatar(GameObject avatar)
+            {
+                if (!Tuned.Remove(avatar)) return true;
+                var descriptor = avatar.GetComponent<VRCAvatarDescriptor>();
+                if (descriptor != null && descriptor.enableFaceTracking && descriptor.faceTrackingMeshes != null &&
+                    descriptor.faceTrackingMeshes.Any(m => m != null && m.sharedMesh != null))
+                {
+                    var warnings = CollectExpressionWarnings(descriptor);
+                    if (warnings.Count == 0) return true;
+                    Debug.LogError("[My Avatar] The merged face tracking expressions failed SDK validation. " + string.Join(" ", warnings), avatar);
+                }
+                else Debug.LogError("[My Avatar] Native face tracking lost its mesh during the build.", avatar);
+                return false;
             }
         }
 
@@ -170,8 +232,16 @@ namespace Orbiters.MyAvatar.Editor.FaceTracking
             descriptor.faceTrackingBlendshapesSetList ??= new List<VRCAvatarDescriptor.FaceTrackingBlendshapesSet>();
             descriptor.faceTrackingParameterBehaviors ??= new List<VRCAvatarDescriptor.FaceTrackingParameterBehavior>();
 
-            var sets = descriptor.faceTrackingBlendshapesSetList;
-            var behaviors = descriptor.faceTrackingParameterBehaviors;
+            var sets = descriptor.faceTrackingBlendshapesSetList.Where(set => set?.setName == FaceTrackingNative.BaseSetName).ToList();
+            if (sets.Count == 0) return result;
+            var allBehaviors = descriptor.faceTrackingParameterBehaviors;
+            var behaviors = allBehaviors.Where(b => b?.weightBlendSetName == FaceTrackingNative.BaseSetName).ToList();
+            var original = behaviors.ToList();
+            void CommitBehaviors()
+            {
+                allBehaviors.RemoveAll(b => original.Contains(b) && !behaviors.Contains(b));
+                allBehaviors.AddRange(behaviors.Where(b => !original.Contains(b)));
+            }
             var meshShapes = MeshShapeSet(descriptor, fallbackFace);
 
             // 1. Expression strength (scales non-basic expression keys >= 10 so blinks & eye look stay crisp and exact).
@@ -192,6 +262,12 @@ namespace Orbiters.MyAvatar.Editor.FaceTracking
                     if (b.combineMode == VRCAvatarDescriptor.ParameterBehaviorCombineMode.Custom && !string.IsNullOrWhiteSpace(b.customExpression))
                         b.customExpression = $"clamp(({b.customExpression}) * {Num(strength)}, 0, 1)";
                 }
+            }
+
+            if (!HasRexouiumFace(fallbackFace))
+            {
+                result.Expressive = false;
+                return result;
             }
 
             // 2. Eye-white ("sanpaku") protection — always applies when both iris-shrink and wide-eye shapes are tracked.
@@ -234,7 +310,7 @@ namespace Orbiters.MyAvatar.Editor.FaceTracking
             if (descriptor.useAllTrackingKeys && tongueMorphsEnabled)
                 result.DiagonalTongues = AddRexouiumDiagonalTongues(sets, behaviors, meshShapes, defaultSetName, strength);
 
-            if (!expressive) return result;
+            if (!expressive) { CommitBehaviors(); return result; }
 
             // 4. Snapshot key -> shape mappings BEFORE unmapping shapes for grins/coupled rules.
             var keyToShape = new Dictionary<string, (string shape, float mult, string setName)>(StringComparer.Ordinal);
@@ -354,7 +430,8 @@ namespace Orbiters.MyAvatar.Editor.FaceTracking
 
                     string smileShape = MappedShape(sets, behaviors, pullKey) ?? MappedShape(sets, behaviors, slantKey);
                     string upShape = MappedShape(sets, behaviors, upKey);
-                    if (string.IsNullOrEmpty(smileShape)) continue;
+                    if (string.IsNullOrEmpty(smileShape) || !meshShapes.Contains(smileShape)) continue;
+                    if (upShape == null || !meshShapes.Contains(upShape)) upShape = null;
 
                     // Determine smile input expression (max of Pull & Slant if both map to the same shape so trackers
                     // that only send Pull — like LiveLink/iPhone — reach full 1.0, and trackers sending Slant also work).
@@ -434,6 +511,7 @@ namespace Orbiters.MyAvatar.Editor.FaceTracking
                 }
             }
 
+            CommitBehaviors();
             return result;
         }
 
@@ -748,7 +826,7 @@ namespace Orbiters.MyAvatar.Editor.FaceTracking
                 foreach (var smr in descriptor.faceTrackingMeshes)
                     if (smr != null && smr.sharedMesh != null)
                         foreach (string s in FaceTrackingDetection.Shapes(smr.sharedMesh)) set.Add(s);
-            if (fallback != null)
+            if (set.Count == 0 && fallback != null)
                 foreach (string s in FaceTrackingDetection.Shapes(fallback)) set.Add(s);
             return set;
         }
@@ -849,6 +927,16 @@ namespace Orbiters.MyAvatar.Editor.FaceTracking
         private static string Num(float value) => value.ToString("0.###", CultureInfo.InvariantCulture);
 #endif
 
+        internal static bool HasRexouiumFace(Mesh mesh)
+        {
+            if (mesh == null) return false;
+            if (mesh.name.IndexOf("Rexouium", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                System.IO.Path.GetFileNameWithoutExtension(AssetDatabase.GetAssetPath(mesh)).IndexOf("Rexouium", StringComparison.OrdinalIgnoreCase) >= 0) return true;
+            return mesh.GetBlendShapeIndex("LipTrack_LipCornerTopUp_L") >= 0 &&
+                   mesh.GetBlendShapeIndex("LipTrack_Pout_Pucker") >= 0 &&
+                   mesh.GetBlendShapeIndex("LipTrack_JawFoward") >= 0;
+        }
+
         // ---- Non-destructive FX gating for Native Face Tracking (0 synced parameter bits) ----
 
         /// <summary>
@@ -866,8 +954,8 @@ namespace Orbiters.MyAvatar.Editor.FaceTracking
             return (gated, quieted);
         }
 
-        // Adds a tiny 2-state FX layer that mirrors VRChat's built-in UserFaceTracking (Bool, synced natively by VRChat
-        // on local & remote clients) into the unsynced float MyAvatarFT/LipQuiet (0 or 1) for 1D ear-gesture blend trees.
+        // Adds a tiny 2-state FX layer that mirrors VRChat's built-in UserFaceTracking (Bool, derived by VRChat
+        // from the tracking available on each client) into the animator float MyAvatarFT/LipQuiet (0 or 1) for 1D ear-gesture blend trees.
         private static void EnsureNativeLipQuietDriver(AnimatorController fx)
         {
             if (fx.layers.Any(l => l.name == NativeMouthDriverLayer)) return;

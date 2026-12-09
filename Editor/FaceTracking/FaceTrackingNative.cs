@@ -113,7 +113,7 @@ namespace Orbiters.MyAvatar.Editor.FaceTracking
         internal const string VrchatDocsUrl = "https://creators.vrchat.com/avatars/face-tracking/";
         internal const string RequiredSdkVersion = "3.10.6";
         internal const string RequiredSdkRange = ">=3.10.6 <4.0.0";
-        internal const string PawlygonVersionRange = ">=2.3.0 <3.0.0";
+        internal const string PawlygonVersionRange = "2.3.0";
         internal const string VrcSdkAvatarsId = "com.vrchat.avatars";
         internal const int MaxMeshes = 16;
 
@@ -143,6 +143,15 @@ namespace Orbiters.MyAvatar.Editor.FaceTracking
         /// <summary>Whether Pawlygon's package and its ready-to-use prefab are imported in this project.</summary>
         internal static bool PawlygonInstalled =>
             AssetDatabase.IsValidFolder(PawlygonPackageFolder) && AssetDatabase.LoadAssetAtPath<GameObject>(PawlygonPrefabPath) != null;
+
+        internal static string TemplateProblem()
+        {
+            if (PawlygonVersion != PawlygonVersionRange)
+                return $"Native setup requires Pawlygon VRC Facetracking {PawlygonVersionRange}. Select that version in Creator Companion.";
+            var prefab = AssetDatabase.LoadAssetAtPath<GameObject>(PawlygonPrefabPath);
+            return prefab != null && FindComponent(prefab, TypeFaceTracking) != null ? null :
+                "The Pawlygon face tracking prefab or script is missing. Restore the package in Creator Companion.";
+        }
 
         /// <summary>Whether Modular Avatar is installed in this project.</summary>
         internal static bool HasModularAvatar =>
@@ -445,7 +454,7 @@ namespace Orbiters.MyAvatar.Editor.FaceTracking
             if (instance == null) return;
             var settings = ReadSettings(instance);
             var meshes = ResolvedMeshes(instance, root, fallbackFace);
-            if (meshes.Count == 0 && fallbackFace != null) meshes.Add(fallbackFace);
+            if (meshes.Count == 0 && settings.MeshMode == NativeMeshMode.Auto && fallbackFace != null) meshes.Add(fallbackFace);
             if (meshes.Count == 0) return;
 
             var allShapes = FaceTrackingNativeKeys.BlendshapesOf(meshes);
@@ -514,7 +523,7 @@ namespace Orbiters.MyAvatar.Editor.FaceTracking
                     if (FaceTrackingNativeKeys.HasSdkAutoMatch(shapes)) result.Add(smr);
                 }
             }
-            if (result.Count == 0 && fallbackFace != null && fallbackFace.sharedMesh != null && fallbackFace.transform.IsChildOf(root))
+            if (settings.MeshMode == NativeMeshMode.Auto && result.Count == 0 && fallbackFace != null && fallbackFace.sharedMesh != null && fallbackFace.transform.IsChildOf(root))
                 result.Add(fallbackFace);
             if (result.Count > MaxMeshes) result.RemoveRange(MaxMeshes, result.Count - MaxMeshes);
             return result;
@@ -557,26 +566,46 @@ namespace Orbiters.MyAvatar.Editor.FaceTracking
             return false;
         }
 
-        /// <summary>
-        /// Exact synced avatar parameter bits used by a Native setup (0 by default!).
-        /// Only optional in-game menus (Visemes menu +2, Disable Gestures menu +1 when FX reads it, Pupil Emulation +1..3) add bits.
-        /// </summary>
+        // Use the same source controllers and mapping plan as the pinned template. A declaration
+        // alone does not count: the guard builder only creates a parameter when an animation reads it.
+        internal static HashSet<string> GuardReaders(VRCAvatarDescriptor descriptor)
+        {
+            var result = new HashSet<string>(StringComparer.Ordinal);
+            if (descriptor == null || !SdkSupported || PawlygonVersion != PawlygonVersionRange) return result;
+            var sources = FindType("Pawlygon.FaceTracking.Editor.FTAvatarAssets")?.GetMethod("GetSourceFXControllers");
+            var reads = FindType("Pawlygon.FaceTracking.Editor.FaceTrackingGuardsBuilder")?.GetMethod("UsesParameter");
+            if (sources?.Invoke(null, new object[] { descriptor }) is IEnumerable<(string, UnityEditor.Animations.AnimatorController, bool)> controllers && reads != null)
+                foreach (var source in controllers)
+                    foreach (string name in new[] { "FacialExpressionsDisabled", "EyeTrackingActive", "LipTrackingActive" })
+                        if ((bool)reads.Invoke(null, new object[] { source.Item2, name })) result.Add(name);
+            return result;
+        }
+
+        internal static bool HasMappedVisemes(MyAvatarFaceTracking marker, VRCAvatarDescriptor descriptor)
+        {
+            if (marker == null || descriptor == null || !SdkSupported || PawlygonVersion != PawlygonVersionRange) return false;
+            var component = FindComponent(marker.gameObject, TypeFaceTracking);
+            if (component == null) return false;
+            var type = FindType("Pawlygon.FaceTracking.Editor.FaceTrackingSetupPlan");
+            var plan = type?.GetMethod("Resolve")?.Invoke(null, new object[] { component, descriptor });
+            return plan != null && (bool)type.GetField("UseFaceTrackingLipSync").GetValue(plan) &&
+                (int)type.GetField("MappedVisemes").GetValue(plan) > 0;
+        }
+
         internal static int SyncedBits(MyAvatarFaceTracking marker, Transform root)
         {
-            if (marker == null || marker.mode != FaceTrackingMode.Native) return 0;
-            var s = ReadSettings(marker.gameObject);
-            int bits = 0;
-            if (s.VisemesMenu && s.LipSync == NativeLipSyncMode.FaceTrackingVisemes && HasMerger)
-                bits += 2; // PawlygonFT/VisemesBitA + VisemesBitB
-            if (s.HasGuards && s.GuardGestures && HasMerger)
-                bits += 1; // FacialExpressionsDisabled (only if read, conservatively shown when opted in)
-            if (marker.pupilEmulation && s.HasPupilEmulationComponent && HasMerger && HasPupilShapes(marker, root))
+            if (marker == null || marker.mode != FaceTrackingMode.Native || !HasMerger || root == null) return 0;
+            var settings = ReadSettings(marker.gameObject);
+            var descriptor = root.GetComponent<VRCAvatarDescriptor>();
+            var names = settings.HasGuards && settings.GuardGestures ? GuardReaders(descriptor) : new HashSet<string>();
+            int visemes = settings.VisemesMenu && HasMappedVisemes(marker, descriptor) ? 2 : 0;
+            if (marker.pupilEmulation && settings.HasPupilEmulationComponent && HasPupilShapes(marker, root))
             {
-                bits += 1; // EyeTrackingActive
-                if (s.PupilTrackingToggle && s.UseAllTrackingKeys) bits += 1;
-                if (s.PupilEmulationToggle) bits += 1;
+                names.Add("EyeTrackingActive");
+                if (settings.PupilTrackingToggle && settings.UseAllTrackingKeys) names.Add("PawlygonFT/PupilTracking");
+                if (settings.PupilEmulationToggle) names.Add("PawlygonFT/PupilEmulation");
             }
-            return bits;
+            return names.Count + visemes;
         }
 
         /// <summary>
@@ -734,7 +763,7 @@ namespace Orbiters.MyAvatar.Editor.FaceTracking
             return worst == 0 ? "Excellent" : worst == 1 ? "Good" : worst == 2 ? "Medium" : worst == 3 ? "Poor" : "Very Poor";
         }
 
-        /// <summary>Counts non-constant inputs, operators, and functions in a VRChat native custom expression (matches SDK cost accounting).</summary>
+        /// <summary>Counts numeric literals, inputs, operators and function calls as the SDK expression validator estimates them.</summary>
         internal static int CountExpressionOps(string expr)
         {
             if (string.IsNullOrWhiteSpace(expr)) return 0;
@@ -748,7 +777,8 @@ namespace Orbiters.MyAvatar.Editor.FaceTracking
                 if (char.IsDigit(c) || c == '.')
                 {
                     while (i < expr.Length && (char.IsDigit(expr[i]) || expr[i] == '.')) i++;
-                    continue; // numeric constants are free
+                    count++;
+                    continue;
                 }
                 if (char.IsLetter(c) || c == '_')
                 {

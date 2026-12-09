@@ -118,13 +118,21 @@ namespace Orbiters.MyAvatar.Editor
             {
                 FaceTrackingTest.StopAll();
                 SetEnabled(false);
-                schedule.Execute(() => { FaceTrackingSetup.Remove(marker); SetEnabled(true); SetNote(null, false); shown = null; Refresh(); });
+                schedule.Execute(() => { string problem = FaceTrackingSetup.Remove(marker); SetEnabled(true); SetNote(problem, problem != null); shown = null; Refresh(); });
             });
             remove.AddToClassList("avatar-link");
             remove.tooltip = "Remove native face tracking from this avatar (one Undo step; Pawlygon stays installed).";
             Actions.Add(remove);
 
-            BuildNativeSettings(frame, marker, s);
+            string problem = FaceTrackingNative.SdkRequirementMessage() ?? FaceTrackingNative.TemplateProblem();
+            if (problem == null && FaceTrackingNative.FindComponent(marker.gameObject, FaceTrackingNative.TypeFaceTracking) == null)
+                problem = "The native setup is missing its Pawlygon component. Restore the prefab before building.";
+            if (problem != null)
+            {
+                AddWarningBanner(actions, problem);
+                test.SetEnabled(false);
+            }
+            else BuildNativeSettings(frame, marker, s);
         }
 
         private void AddWarningBanner(VisualElement actions, string text)
@@ -137,12 +145,12 @@ namespace Orbiters.MyAvatar.Editor
         private void UpdateBitsPill(int syncedBits)
         {
             if (nativeBitsPill == null) return;
-            nativeBitsPill.text = syncedBits == 0 ? "0 synced bits" : $"+{syncedBits} synced {(syncedBits == 1 ? "bit" : "bits")}";
+            nativeBitsPill.text = syncedBits == 0 ? "0 synced bits" : $"Up to +{syncedBits} synced {(syncedBits == 1 ? "bit" : "bits")}";
             nativeBitsPill.EnableInClassList("ft-pill--native", syncedBits == 0);
             nativeBitsPill.EnableInClassList("ft-pill--bits", syncedBits > 0);
             nativeBitsPill.tooltip = syncedBits == 0
                 ? "VRChat syncs all 102 native face tracking keys directly without using any of your avatar's 256 synced expression parameter bits."
-                : "Extra synced parameter bits come only from the optional in-game menus enabled under Advanced.";
+                : "Optional menus and legacy guard readers can add synced bits. The final cost depends on the merged FX controller.";
         }
 
         private void ShowSwitchToLegacyPrompt()
@@ -160,7 +168,7 @@ namespace Orbiters.MyAvatar.Editor
             var row = new VisualElement(); row.AddToClassList("ft-migrate__actions"); card.Add(row);
             var missing = FaceTrackingSetup.Missing();
             Button confirm = null;
-            confirm = MyAvatarEditor.PressButton(missing.Count > 0 ? "Download legacy & switch" : "Switch to legacy", () =>
+            confirm = MyAvatarEditor.PressButton(missing.Count > 0 ? "Download legacy before switching" : "Switch to legacy", () =>
             {
                 confirm.SetEnabled(false);
                 if (missing.Count > 0)
@@ -216,6 +224,7 @@ namespace Orbiters.MyAvatar.Editor
             smileRow.Add(smileDesc);
             nativeExpressive = new ToggleSwitch(marker.expressiveMouth, on => ChangeNativeMarker("Natural smile & mouth weights", m => m.expressiveMouth = on));
             smileRow.Add(nativeExpressive);
+            smileSetting.style.display = FaceTrackingNativeBuild.HasRexouiumFace(faceMesh) ? DisplayStyle.Flex : DisplayStyle.None;
 
             // 2. Expression strength (50%..150%, live preview)
             var strengthSetting = Setting(nativeFoldBody, "Expression strength", "Live preview");
@@ -451,8 +460,8 @@ namespace Orbiters.MyAvatar.Editor
             }
 
             nativeVisemesMenu = AdvToggle(menuGroup, "Visemes strength menu",
-                "Adds a Full / Medium / Low / Off Visemes submenu in VRChat to adjust lip sync strength on the fly.",
-                "+2 bits", s.VisemesMenu,
+                "Requires mapped face tracking visemes. Adds Full, Medium, Low and Off to the expression menu.",
+                "Up to 2 bits with mapped visemes", s.VisemesMenu,
                 on => ChangeNativeComponent(FaceTrackingNative.TypeFaceTracking, "Visemes strength menu", so => FaceTrackingNative.SetBool(so, "visemesMenu", on)),
                 enabled: hasMerger);
 
@@ -469,7 +478,7 @@ namespace Orbiters.MyAvatar.Editor
             {
                 nativeGuardMenu = AdvToggle(menuGroup, "Disable Gestures menu toggle",
                     "Adds Pawlygon's manual Disable Gestures toggle for avatars with baked FacialExpressionsDisabled FX guards.",
-                    "+1 bit", s.GuardGestures,
+                    "Up to 3 bits with legacy guards", s.GuardGestures,
                     on => ChangeNativeComponent(FaceTrackingNative.TypeGuards, "Disable Gestures menu toggle", so => FaceTrackingNative.SetBool(so, "guardGestures", on)),
                     enabled: hasMerger);
                 nativeGuardsDefaultRow = new VisualElement(); menuGroup.Add(nativeGuardsDefaultRow);
@@ -484,7 +493,7 @@ namespace Orbiters.MyAvatar.Editor
             {
                 nativePupilEmu = AdvToggle(menuGroup, "Pupil emulation & blink reflex",
                     "Adds subtle idle pupil drift, blink reflexes, and optional headset pupil tracking toggles via an FX layer.",
-                    "+1–3 bits", marker.pupilEmulation,
+                    "1–3 bits with pupil shapes", marker.pupilEmulation,
                     on => ChangeNativeMarker("Pupil emulation", m => m.pupilEmulation = on),
                     enabled: hasMerger);
                 nativePupilMoodRow = new VisualElement(); menuGroup.Add(nativePupilMoodRow);
@@ -505,7 +514,7 @@ namespace Orbiters.MyAvatar.Editor
             // Group 4: VRChat Performance Rank estimate
             var perf = new VisualElement(); perf.AddToClassList("ft-perf"); parent.Add(perf);
             var perfRow = new VisualElement(); perfRow.AddToClassList("ft-perf__row"); perf.Add(perfRow);
-            var perfTitle = new Label("VRChat Face Tracking Performance Rank"); perfTitle.AddToClassList("ft-perf__title"); perfRow.Add(perfTitle);
+            var perfTitle = new Label("Estimated face tracking rank"); perfTitle.AddToClassList("ft-perf__title"); perfRow.Add(perfTitle);
             nativePerfRank = new Label("Excellent"); nativePerfRank.AddToClassList("ft-perf__rank"); perfRow.Add(nativePerfRank);
             nativePerfDetail = new Label(); nativePerfDetail.AddToClassList("ft-perf__detail"); perf.Add(nativePerfDetail);
         }
@@ -625,7 +634,14 @@ namespace Orbiters.MyAvatar.Editor
             nativeMeshMode?.SetIndex((int)s.MeshMode);
             if (nativeMeshList != null) nativeMeshList.style.display = s.MeshMode == NativeMeshMode.Manual ? DisplayStyle.Flex : DisplayStyle.None;
             foreach (var (mesh, toggle) in nativeMeshRows)
-                toggle.SetValueWithoutNotify(s.Meshes.Contains(mesh));
+            {
+                bool selected = s.Meshes.Contains(mesh);
+                toggle.SetValueWithoutNotify(selected);
+                toggle.SetEnabled(selected ? s.Meshes.Count > 1 : s.Meshes.Count < FaceTrackingNative.MaxMeshes);
+            }
+            var descriptor = root.GetComponent<VRCAvatarDescriptor>();
+            nativeVisemesMenu?.SetEnabled(FaceTrackingNative.HasMerger && (s.VisemesMenu || FaceTrackingNative.HasMappedVisemes(marker, descriptor)));
+            nativeGuardMenu?.SetEnabled(FaceTrackingNative.HasMerger && (s.GuardGestures || FaceTrackingNative.GuardReaders(descriptor).Contains("FacialExpressionsDisabled")));
 
             nativeEmuTongueJaw?.SetValueWithoutNotify(s.TongueOpensJaw);
             nativeEmuWideBrows?.SetValueWithoutNotify(s.BrowsUpWithWideEyes);
@@ -659,7 +675,7 @@ namespace Orbiters.MyAvatar.Editor
 
             if (nativeFoldSummary != null)
             {
-                string bitsLabel = syncedBits == 0 ? "0 bits" : $"+{syncedBits} bits";
+                string bitsLabel = syncedBits == 0 ? "0 bits" : $"up to +{syncedBits} bits";
                 nativeFoldSummary.text = $"{Mathf.RoundToInt(strength * 100f)}% · {bitsLabel}";
             }
 
@@ -689,7 +705,7 @@ namespace Orbiters.MyAvatar.Editor
                 nativePerfRank.text = est.Rank;
                 nativePerfRank.EnableInClassList("warn", est.Rank == "Medium" || est.Rank == "Poor");
                 nativePerfRank.EnableInClassList("bad", est.OverMobileLimit);
-                nativePerfDetail.text = $"Operations: {est.Operations:N0} / 2,000 (Excellent) · Forwarded: {est.ForwardedParameters} / 10 · Custom expr ops: {est.ExpressionInstructions:N0} / 2,048 · Synced bits: {syncedBits}";
+                nativePerfDetail.text = $"Operations: {est.Operations:N0} / 2,000 (Excellent) · Forwarded: {est.ForwardedParameters} / 10 · Custom expr ops: {est.ExpressionInstructions:N0} / 2,048 · Synced bits: up to {syncedBits}";
             }
             finally
             {

@@ -1,13 +1,10 @@
 using System;
-using System.Collections;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Text.RegularExpressions;
 using Orbiters.MyAvatar.Editor.Expressions;
-using Orbiters.Toolkit.Editor;
 using Orbiters.Toolkit.Editor.Storage;
-using Orbiters.Toolkit.Editor.VRChat;
 using Orbiters.Toolkit.Editor.VRChat.Parameters;
 using Orbiters.Toolkit.Storage;
 using UnityEditor;
@@ -29,13 +26,12 @@ namespace Orbiters.MyAvatar.Editor.FaceTracking
     internal static class FaceTrackingMigration
     {
         private static readonly Regex LegacyParamRegex = new Regex(
-            @"(^|/)v2/|^OSCm/|^FT/|^Smoothing/Local$|^(Eye|Lip|Expression)TrackingActive$|^FacialExpressionsDisabled$|^EyeDilationEnable$",
+            @"^(?:FT/)?v2/|^OSCm/(?:Smooth/)?FT/v2/|^Smoothing/Local$|^(Eye|Lip|Expression)TrackingActive$|^FacialExpressionsDisabled$|^EyeDilationEnable$",
             RegexOptions.CultureInvariant);
 
         internal sealed class ObjectRemoval
         {
             public GameObject Target;
-            public Component ComponentOnly; // non-null when only removing a single component on a shared object
             public string Path;
             public string Description;
             public int FreedSyncedBits;
@@ -44,6 +40,7 @@ namespace Orbiters.MyAvatar.Editor.FaceTracking
 
         internal sealed class ParameterRemoval
         {
+            public VRCExpressionParameters Source;
             public string Name;
             public int Bits;
             public bool Synced;
@@ -53,6 +50,8 @@ namespace Orbiters.MyAvatar.Editor.FaceTracking
         {
             public VRCAvatarDescriptor.AnimLayerType Slot;
             public AnimatorController Controller;
+            public int Index;
+            public AnimatorStateMachine Machine;
             public string LayerName; // null when clearing the whole controller slot
             public bool WholeController;
         }
@@ -71,6 +70,8 @@ namespace Orbiters.MyAvatar.Editor.FaceTracking
             public readonly List<LayerRemoval> Layers = new List<LayerRemoval>();
             public readonly List<MenuRemoval> Menus = new List<MenuRemoval>();
 
+            public readonly List<string> Blockers = new List<string>();
+
             public int FreedSyncedBits =>
                 Objects.Sum(o => o.FreedSyncedBits) + Parameters.Where(p => p.Synced).Sum(p => p.Bits);
 
@@ -87,26 +88,10 @@ namespace Orbiters.MyAvatar.Editor.FaceTracking
                     string bits = obj.FreedSyncedBits > 0 ? $" (frees {obj.FreedSyncedBits} synced bits)" : "";
                     lines.Add($"{action}: {obj.Description} (“{obj.Path}”){bits}");
                 }
-                if (Parameters.Count > 0)
-                {
-                    int bits = Parameters.Where(p => p.Synced).Sum(p => p.Bits);
-                    lines.Add($"Remove {Parameters.Count} legacy expression {(Parameters.Count == 1 ? "parameter" : "parameters")}" +
-                              (bits > 0 ? $" (frees {bits} synced bits)" : ""));
-                }
-                foreach (var layer in Layers.Where(l => l.WholeController))
-                    lines.Add($"Clear legacy {layer.Slot} controller “{layer.Controller.name}”");
-                var partialGroups = Layers.Where(l => !l.WholeController).GroupBy(l => (l.Slot, l.Controller));
-                foreach (var group in partialGroups)
-                {
-                    int n = group.Count();
-                    lines.Add($"Remove {n} legacy {(n == 1 ? "layer" : "layers")} from {group.Key.Slot} controller “{group.Key.Controller.name}”");
-                }
-                if (Menus.Count > 0)
-                {
-                    var names = Menus.Select(m => "“" + m.DisplayPath + "”").Distinct().Take(4).ToList();
-                    string extra = Menus.Count > 4 ? $" and {Menus.Count - 4} more" : "";
-                    lines.Add($"Remove {Menus.Count} legacy menu {(Menus.Count == 1 ? "item" : "items")}: {string.Join(", ", names)}{extra}");
-                }
+                lines.AddRange(Parameters.Select(p => $"Remove expression parameter '{p.Name}' ({p.Bits} synced bits)"));
+                lines.AddRange(Layers.Select(l => l.WholeController ? $"Clear {l.Slot} controller '{l.Controller.name}'"
+                    : $"Remove layer '{l.LayerName}' from {l.Slot} controller '{l.Controller.name}'"));
+                lines.AddRange(Menus.Select(m => $"Remove menu item '{m.DisplayPath}'"));
                 return lines;
             }
         }
@@ -116,11 +101,15 @@ namespace Orbiters.MyAvatar.Editor.FaceTracking
 
         internal static bool IsLegacyAssetPath(string path) => !string.IsNullOrEmpty(path) && (
             path.StartsWith(FaceTrackingDetection.PackageFolder + "/", StringComparison.Ordinal) ||
-            path.StartsWith("Assets/VRCFaceTracking/", StringComparison.Ordinal) ||
             path.StartsWith(FaceTrackingNative.PawlygonPackageFolder + "/Deprecated/", StringComparison.Ordinal));
 
+        private static bool IsLegacyTemplate(string path) =>
+            FaceTrackingStandard.All.Any(s => path == FaceTrackingDetection.PackageFolder + "/Prefabs/" + s.Prefab + ".prefab" ||
+                path == FaceTrackingDetection.PackageFolder + "/Prefabs/" + s.Prefab.Replace("VF_", "MA_") + ".prefab") ||
+            (path != null && path.StartsWith(FaceTrackingNative.PawlygonPackageFolder + "/Deprecated/Prefabs/!Pawlygon - ", StringComparison.Ordinal));
+
         /// <summary>Inspects <paramref name="root"/> and builds a complete plan of every legacy OSC FT item to remove.</summary>
-        internal static MigrationPlan Inspect(Transform root)
+        internal static MigrationPlan Inspect(Transform root, bool includeCustom = false)
         {
             var plan = new MigrationPlan();
             if (root == null) return plan;
@@ -133,6 +122,11 @@ namespace Orbiters.MyAvatar.Editor.FaceTracking
                 if (marker == null || marker.mode != FaceTrackingMode.Legacy) continue;
                 if (FaceTrackingNative.IsEditorOnly(marker.transform, root)) continue;
                 if (!claimedObjects.Add(marker.gameObject)) continue;
+                if (!SafeTemplateObject(marker.gameObject, root, marker))
+                {
+                    plan.Blockers.Add($"Move the tracking setup off the shared object '{marker.name}' or remove its legacy components manually.");
+                    continue;
+                }
                 var built = FaceTrackingFeatureSet.Built(marker);
                 int bits = FaceTrackingFeatureSet.CostsOf(marker.gameObject).Total(built);
                 plan.Objects.Add(new ObjectRemoval
@@ -145,14 +139,19 @@ namespace Orbiters.MyAvatar.Editor.FaceTracking
                 });
             }
 
-            // 2. External legacy prefabs (Adjerry91, Assets/VRCFaceTracking, Pawlygon 1.x Deprecated).
+            // Recognized templates from the installed packages.
             foreach (var transform in root.GetComponentsInChildren<Transform>(true))
             {
                 if (transform == root || FaceTrackingNative.IsEditorOnly(transform, root)) continue;
                 if (claimedObjects.Any(o => transform.IsChildOf(o.transform))) continue;
                 if (PrefabUtility.GetNearestPrefabInstanceRoot(transform.gameObject) != transform.gameObject) continue;
                 string prefabPath = PrefabUtility.GetPrefabAssetPathOfNearestInstanceRoot(transform.gameObject);
-                if (!IsLegacyAssetPath(prefabPath)) continue;
+                if (!IsLegacyTemplate(prefabPath)) continue;
+                if (!SafeTemplateObject(transform.gameObject, root, null))
+                {
+                    plan.Blockers.Add($"The legacy prefab '{transform.name}' has added content. Move that content out before switching.");
+                    continue;
+                }
                 claimedObjects.Add(transform.gameObject);
                 int bits = CountMergedSyncedBits(transform.gameObject);
                 string kind = prefabPath.Contains("pawlygon") ? "Pawlygon VRCFT 1.x prefab" : "Adjerry91 / VRCFT legacy prefab";
@@ -166,7 +165,7 @@ namespace Orbiters.MyAvatar.Editor.FaceTracking
                 });
             }
 
-            // 3. Standalone VRCFury / Modular Avatar merge components referencing legacy FT assets or >= 10 v2/* parameters.
+            // Standalone merge components can also contain creator features. Leave those for manual review.
             foreach (var c in root.GetComponentsInChildren<MonoBehaviour>(true))
             {
                 if (c == null || FaceTrackingNative.IsEditorOnly(c.transform, root)) continue;
@@ -176,43 +175,14 @@ namespace Orbiters.MyAvatar.Editor.FaceTracking
                 if (!ns.StartsWith("VF.", StringComparison.Ordinal) && !ns.StartsWith("nadena.dev", StringComparison.Ordinal)) continue;
                 if (!ReferencesLegacyFaceTracking(c)) continue;
 
-                bool removeWholeObject = c.transform != root && c.transform.childCount == 0 &&
-                    c.GetComponents<Component>().All(other => other == null || other is Transform ||
-                        (other.GetType().Namespace ?? "").StartsWith("VF.", StringComparison.Ordinal) ||
-                        (other.GetType().Namespace ?? "").StartsWith("nadena.dev", StringComparison.Ordinal));
-
-                int bits = CountComponentSyncedBits(c);
-                if (removeWholeObject)
-                {
-                    claimedObjects.Add(c.gameObject);
-                    plan.Objects.Add(new ObjectRemoval
-                    {
-                        Target = c.gameObject,
-                        Path = AnimationUtility.CalculateTransformPath(c.transform, root),
-                        Description = "Legacy OSC face tracking merge object",
-                        FreedSyncedBits = bits,
-                        DisableInsteadOfDestroy = !CanDestroyObject(c.gameObject, root),
-                    });
-                }
-                else
-                {
-                    plan.Objects.Add(new ObjectRemoval
-                    {
-                        Target = c.gameObject,
-                        ComponentOnly = c,
-                        Path = AnimationUtility.CalculateTransformPath(c.transform, root),
-                        Description = $"Legacy OSC face tracking component ({c.GetType().Name})",
-                        FreedSyncedBits = bits,
-                        DisableInsteadOfDestroy = !CanDestroyComponent(c),
-                    });
-                }
+                plan.Blockers.Add($"Review the {c.GetType().Name} component on '{c.name}' and remove its legacy tracking references before switching.");
             }
 
             // 4. Descriptor expression parameters, FX/Additive controllers, and Expressions Menu.
             var descriptor = root.GetComponent<VRCAvatarDescriptor>();
             if (descriptor != null)
             {
-                if (descriptor.expressionParameters != null && descriptor.expressionParameters.parameters != null)
+                if (descriptor.expressionParameters?.parameters != null && (includeCustom || IsLegacyAssetPath(AssetDatabase.GetAssetPath(descriptor.expressionParameters))))
                 {
                     foreach (var p in descriptor.expressionParameters.parameters)
                     {
@@ -220,9 +190,10 @@ namespace Orbiters.MyAvatar.Editor.FaceTracking
                         bool synced = AvatarParameterBudget.IsSynced(p);
                         plan.Parameters.Add(new ParameterRemoval
                         {
+                            Source = descriptor.expressionParameters,
                             Name = p.name,
                             Synced = synced,
-                            Bits = synced ? VRCExpressionParameters.TypeCost(p.valueType) : 0,
+                            Bits = synced ? FaceTrackingFeatureSet.SyncedCost(p) : 0,
                         });
                     }
                 }
@@ -233,18 +204,18 @@ namespace Orbiters.MyAvatar.Editor.FaceTracking
                     {
                         if (layer.isDefault || !(layer.animatorController is AnimatorController ctrl)) continue;
                         if (layer.type != VRCAvatarDescriptor.AnimLayerType.FX && layer.type != VRCAvatarDescriptor.AnimLayerType.Additive) continue;
-                        InspectController(layer.type, ctrl, plan);
+                        InspectController(layer.type, ctrl, plan, includeCustom);
                     }
                 }
 
                 if (descriptor.expressionsMenu != null)
-                    InspectMenu(descriptor.expressionsMenu, "", new HashSet<VRCExpressionsMenu>(), plan);
+                    InspectMenu(descriptor.expressionsMenu, "", new HashSet<VRCExpressionsMenu>(), plan, includeCustom);
             }
 
             return plan;
         }
 
-        private static void InspectController(VRCAvatarDescriptor.AnimLayerType slot, AnimatorController ctrl, MigrationPlan plan)
+        private static void InspectController(VRCAvatarDescriptor.AnimLayerType slot, AnimatorController ctrl, MigrationPlan plan, bool includeCustom)
         {
             string path = AssetDatabase.GetAssetPath(ctrl);
             if (IsLegacyAssetPath(path))
@@ -252,22 +223,17 @@ namespace Orbiters.MyAvatar.Editor.FaceTracking
                 plan.Layers.Add(new LayerRemoval { Slot = slot, Controller = ctrl, WholeController = true });
                 return;
             }
-            var legacyLayers = new List<string>();
-            int totalLayers = ctrl.layers.Length;
-            foreach (var layer in ctrl.layers)
-                if (layer.stateMachine != null && IsLegacyTrackingLayer(layer))
-                    legacyLayers.Add(layer.name);
-            if (legacyLayers.Count == 0) return;
-            if (legacyLayers.Count == totalLayers && ctrl.parameters.Count(p => IsLegacyParameterName(p.name)) >= 8)
+            if (!includeCustom) return;
+            var layers = ctrl.layers;
+            for (int i = 0; i < layers.Length; i++)
             {
-                plan.Layers.Add(new LayerRemoval { Slot = slot, Controller = ctrl, WholeController = true });
-                return;
+                var layer = layers[i];
+                if (layer.stateMachine != null && IsLegacyTrackingLayer(layer))
+                    plan.Layers.Add(new LayerRemoval { Slot = slot, Controller = ctrl, Index = i, Machine = layer.stateMachine, LayerName = layer.name });
             }
-            foreach (string name in legacyLayers)
-                plan.Layers.Add(new LayerRemoval { Slot = slot, Controller = ctrl, LayerName = name, WholeController = false });
         }
 
-        private static void InspectMenu(VRCExpressionsMenu menu, string prefix, HashSet<VRCExpressionsMenu> visited, MigrationPlan plan)
+        private static void InspectMenu(VRCExpressionsMenu menu, string prefix, HashSet<VRCExpressionsMenu> visited, MigrationPlan plan, bool includeCustom)
         {
             if (menu == null || menu.controls == null || !visited.Add(menu)) return;
             foreach (var control in menu.controls)
@@ -278,28 +244,18 @@ namespace Orbiters.MyAvatar.Editor.FaceTracking
                 if (control.type == VRCExpressionsMenu.Control.ControlType.SubMenu && control.subMenu != null)
                 {
                     string subPath = AssetDatabase.GetAssetPath(control.subMenu);
-                    if (IsLegacyAssetPath(subPath) || IsPureLegacySubmenu(control.name, control.subMenu))
+                    if (IsLegacyAssetPath(subPath))
                     {
                         plan.Menus.Add(new MenuRemoval { Parent = menu, Control = control, DisplayPath = display });
                         continue;
                     }
-                    InspectMenu(control.subMenu, display, visited, plan);
+                    InspectMenu(control.subMenu, display, visited, plan, includeCustom);
                 }
-                else if (IsLegacyMenuControl(control))
+                else if ((includeCustom || IsLegacyAssetPath(AssetDatabase.GetAssetPath(menu))) && IsLegacyMenuControl(control))
                 {
                     plan.Menus.Add(new MenuRemoval { Parent = menu, Control = control, DisplayPath = display });
                 }
             }
-        }
-
-        private static bool IsPureLegacySubmenu(string name, VRCExpressionsMenu sub)
-        {
-            if (sub == null || sub.controls == null || sub.controls.Count == 0) return false;
-            string n = (name ?? "").ToLowerInvariant();
-            bool namedFt = n.Contains("face track") || n.Contains("vrcft") || n.Contains("facetrack") || n.Contains("adjerry");
-            if (!namedFt) return false;
-            return sub.controls.All(c => c == null || IsLegacyMenuControl(c) ||
-                (c.type == VRCExpressionsMenu.Control.ControlType.SubMenu && IsPureLegacySubmenu(c.name, c.subMenu)));
         }
 
         private static bool IsLegacyMenuControl(VRCExpressionsMenu.Control control)
@@ -358,7 +314,6 @@ namespace Orbiters.MyAvatar.Editor.FaceTracking
 
         private static bool ReferencesLegacyFaceTracking(MonoBehaviour component)
         {
-            int oscParamCount = 0;
             using (var so = new SerializedObject(component))
             {
                 var prop = so.GetIterator();
@@ -367,13 +322,9 @@ namespace Orbiters.MyAvatar.Editor.FaceTracking
                     if (prop.propertyType != SerializedPropertyType.ObjectReference || prop.objectReferenceValue == null) continue;
                     string path = AssetDatabase.GetAssetPath(prop.objectReferenceValue);
                     if (IsLegacyAssetPath(path)) return true;
-                    if (prop.objectReferenceValue is AnimatorController ctrl)
-                        oscParamCount += ctrl.parameters.Count(p => p.name.Contains("v2/"));
-                    else if (prop.objectReferenceValue is VRCExpressionParameters prms && prms.parameters != null)
-                        oscParamCount += prms.parameters.Count(p => p != null && p.name != null && p.name.Contains("v2/"));
                 }
             }
-            return oscParamCount >= 10;
+            return false;
         }
 
         private static int CountMergedSyncedBits(GameObject go)
@@ -382,32 +333,31 @@ namespace Orbiters.MyAvatar.Editor.FaceTracking
             var seen = new HashSet<string>(StringComparer.Ordinal);
             foreach (var p in FaceTrackingFeatureSet.Parameters(go))
                 if (p != null && AvatarParameterBudget.IsSynced(p) && seen.Add(p.name))
-                    bits += VRCExpressionParameters.TypeCost(p.valueType);
+                    bits += FaceTrackingFeatureSet.SyncedCost(p);
             return bits;
         }
 
-        private static int CountComponentSyncedBits(Component c)
+        internal static bool SafeTemplateObject(GameObject target, Transform root, MyAvatarFaceTracking marker)
         {
-            int bits = 0;
-            var seen = new HashSet<string>(StringComparer.Ordinal);
-            using (var so = new SerializedObject(c))
+            if (target == null || target.transform == root || !target.transform.IsChildOf(root)) return false;
+            var prefab = PrefabUtility.GetCorrespondingObjectFromSource(target);
+            if (prefab == null)
+                return marker != null && target.transform.childCount == 0 &&
+                    target.GetComponents<Component>().All(c => c is Transform || c == marker);
+            string path = PrefabUtility.GetPrefabAssetPathOfNearestInstanceRoot(target);
+            if (!IsLegacyTemplate(path) && path != FaceTrackingNative.PawlygonPrefabPath) return false;
+            if (IsLegacyTemplate(path))
             {
-                var prop = so.GetIterator();
-                while (prop.Next(true))
-                {
-                    if (prop.propertyType == SerializedPropertyType.ObjectReference &&
-                        prop.objectReferenceValue is VRCExpressionParameters asset && asset.parameters != null)
-                    {
-                        foreach (var p in asset.parameters)
-                            if (p != null && !string.IsNullOrEmpty(p.name) && AvatarParameterBudget.IsSynced(p) && seen.Add(p.name))
-                                bits += VRCExpressionParameters.TypeCost(p.valueType);
-                    }
-                }
+                var modifications = PrefabUtility.GetPropertyModifications(target);
+                if (modifications != null && modifications.Any(m => m.target is MonoBehaviour script &&
+                    !(script is MyAvatarFaceTracking) && IsLegacyAssetPath(AssetDatabase.GetAssetPath(script)) &&
+                    !m.propertyPath.Contains("rewriteBindings") && !m.propertyPath.Contains("bindingRewrites"))) return false;
             }
-            return bits;
+            return target.GetComponentsInChildren<Component>(true).All(c => c != null &&
+                (c == marker || PrefabUtility.GetCorrespondingObjectFromSourceAtPath(c, path) != null));
         }
 
-        private static bool CanDestroyObject(GameObject go, Transform avatarRoot)
+        internal static bool CanDestroyObject(GameObject go, Transform avatarRoot)
         {
             if (go == null || go.transform == avatarRoot) return false;
             if (!PrefabUtility.IsPartOfPrefabInstance(go)) return true;
@@ -415,8 +365,6 @@ namespace Orbiters.MyAvatar.Editor.FaceTracking
             return PrefabUtility.IsAnyPrefabInstanceRoot(go) && PrefabUtility.GetOutermostPrefabInstanceRoot(go) != avatarRoot.gameObject;
         }
 
-        private static bool CanDestroyComponent(Component c) =>
-            c != null && (!PrefabUtility.IsPartOfPrefabInstance(c) || PrefabUtility.IsAddedComponentOverride(c));
 
         // ---- Execution (single Undo group, copies shared/package assets first) ----
 
@@ -428,6 +376,18 @@ namespace Orbiters.MyAvatar.Editor.FaceTracking
         {
             if (root == null) return "The avatar is no longer open.";
             if (plan == null) plan = Inspect(root);
+            if (plan.Blockers.Count > 0) return string.Join("\n", plan.Blockers);
+            var current = Inspect(root, includeCustom: true);
+            if (current.Blockers.Count > 0) return string.Join("\n", current.Blockers);
+            if (!current.Objects.Select(o => o.Target).SequenceEqual(plan.Objects.Select(o => o.Target)) ||
+                plan.Parameters.Any(p => !current.Parameters.Any(c => c.Source == p.Source && c.Name == p.Name && c.Synced == p.Synced && c.Bits == p.Bits)) ||
+                plan.Layers.Any(l => !current.Layers.Any(c => c.Slot == l.Slot && c.Controller == l.Controller && c.Index == l.Index &&
+                    c.Machine == l.Machine && c.LayerName == l.LayerName && c.WholeController == l.WholeController)) ||
+                plan.Menus.Any(m => !current.Menus.Any(c => c.Parent == m.Parent && c.Control == m.Control && c.DisplayPath == m.DisplayPath)))
+                return "The avatar changed since the removal list was shown. Review the list again.";
+            if (addNative && (FaceTrackingNative.FindExternalPawlygon(root) != null ||
+                FaceTrackingNative.HasDescriptorNativeSetup(root.GetComponent<VRCAvatarDescriptor>())))
+                return "This avatar already has native face tracking. Review its existing setup first.";
             string undoName = addNative ? "Switch to native face tracking" : "Remove legacy face tracking";
 
             Undo.IncrementCurrentGroup();
@@ -441,21 +401,9 @@ namespace Orbiters.MyAvatar.Editor.FaceTracking
                 // 1. Objects & components.
                 foreach (var item in plan.Objects)
                 {
-                    if (item.Target == null) continue;
-                    if (item.ComponentOnly != null)
-                    {
-                        if (item.DisableInsteadOfDestroy)
-                        {
-                            if (item.ComponentOnly is Behaviour b)
-                            {
-                                Undo.RecordObject(b, undoName);
-                                b.enabled = false;
-                                PrefabUtility.RecordPrefabInstancePropertyModifications(b);
-                            }
-                        }
-                        else Undo.DestroyObjectImmediate(item.ComponentOnly);
-                    }
-                    else if (item.DisableInsteadOfDestroy)
+                    if (item.Target == null || !SafeTemplateObject(item.Target, root, item.Target.GetComponent<MyAvatarFaceTracking>()))
+                        throw new InvalidOperationException("The legacy template changed. Review the removal list again.");
+                    if (item.DisableInsteadOfDestroy)
                     {
                         Undo.RecordObject(item.Target, undoName);
                         item.Target.tag = "EditorOnly";
@@ -468,18 +416,25 @@ namespace Orbiters.MyAvatar.Editor.FaceTracking
                     }
                 }
 
-                // 2. Expression parameters (copies shared/package asset first via AvatarParameters.Own).
+                // Copy persistent assets even when the other avatar or prefab that shares them is closed.
                 if (descriptor != null && plan.Parameters.Count > 0 && descriptor.expressionParameters != null)
                 {
-                    var ownParams = AvatarParameters.Own(descriptor, undoName, out string created);
-                    if (created != null) createdAssets.Add(created);
-                    if (ownParams != null && ownParams.parameters != null)
+                    var ownParams = descriptor.expressionParameters;
+                    if (AssetDatabase.Contains(ownParams))
                     {
-                        var removeNames = new HashSet<string>(plan.Parameters.Select(p => p.Name), StringComparer.Ordinal);
-                        Undo.RecordObject(ownParams, undoName);
-                        ownParams.parameters = ownParams.parameters.Where(p => p == null || !removeNames.Contains(p.name)).ToArray();
-                        EditorUtility.SetDirty(ownParams);
+                        ownParams = Object.Instantiate(ownParams);
+                        string folder = EnsureFolder(MenuSave.CopiesFolder + "/" + SafePaths.FileName(root.name, "Avatar"));
+                        string path = AssetDatabase.GenerateUniqueAssetPath(folder + "/Face tracking parameters.asset");
+                        AssetDatabase.CreateAsset(ownParams, path);
+                        createdAssets.Add(path);
+                        Undo.RecordObject(descriptor, undoName);
+                        descriptor.expressionParameters = ownParams;
+                        PrefabUtility.RecordPrefabInstancePropertyModifications(descriptor);
                     }
+                    var removeNames = new HashSet<string>(plan.Parameters.Select(p => p.Name), StringComparer.Ordinal);
+                    Undo.RecordObject(ownParams, undoName);
+                    ownParams.parameters = ownParams.parameters.Where(p => p == null || !removeNames.Contains(p.name)).ToArray();
+                    EditorUtility.SetDirty(ownParams);
                 }
 
                 // 3. Animator controllers (whole slot clear OR remove legacy layers from an owned copy).
@@ -506,13 +461,18 @@ namespace Orbiters.MyAvatar.Editor.FaceTracking
                         var ctrl = descriptor.baseAnimationLayers[slotIndex].animatorController as AnimatorController;
                         if (ctrl == null) continue;
                         var owned = OwnController(descriptor, slotIndex, ctrl, undoName, createdAssets);
-                        if (owned == null) continue;
-                        var dropLayers = new HashSet<string>(groupBySlot.Select(l => l.LayerName), StringComparer.Ordinal);
+                        if (owned == null) throw new IOException("Could not copy " + ctrl.name);
+                        var dropLayers = new HashSet<int>(groupBySlot.Select(l => l.Index));
+                        var remaining = owned.layers.Where((layer, index) => !dropLayers.Contains(index)).ToArray();
+                        foreach (var layer in remaining)
+                        {
+                            if (layer.syncedLayerIndex < 0) continue;
+                            if (dropLayers.Contains(layer.syncedLayerIndex))
+                                throw new InvalidOperationException($"Layer '{layer.name}' still synchronizes to a selected layer.");
+                            layer.syncedLayerIndex -= dropLayers.Count(index => index < layer.syncedLayerIndex);
+                        }
                         Undo.RecordObject(owned, undoName);
-                        owned.layers = owned.layers.Where(l => !dropLayers.Contains(l.name)).ToArray();
-                        // Drop legacy parameters no remaining layer references.
-                        var stillUsed = ReferencedParameters(owned);
-                        owned.parameters = owned.parameters.Where(p => !IsLegacyLayerParameter(p.name) || stillUsed.Contains(p.name)).ToArray();
+                        owned.layers = remaining;
                         EditorUtility.SetDirty(owned);
                     }
                 }
@@ -558,7 +518,7 @@ namespace Orbiters.MyAvatar.Editor.FaceTracking
             string undoName, List<string> createdAssets)
         {
             string path = AssetDatabase.GetAssetPath(ctrl);
-            bool writable = string.IsNullOrEmpty(path) || (path.StartsWith("Assets/", StringComparison.Ordinal) && AssetDatabase.IsOpenForEdit(path) && !IsAssetShared(ctrl, descriptor.gameObject));
+            bool writable = string.IsNullOrEmpty(path);
             if (writable) return ctrl;
 
             string folder = EnsureFolder(MenuSave.CopiesFolder + "/" + SafePaths.FileName(descriptor.gameObject.name, "Avatar"));
@@ -584,7 +544,7 @@ namespace Orbiters.MyAvatar.Editor.FaceTracking
             {
                 if (copies.TryGetValue(menu, out var existing)) return existing;
                 string path = AssetDatabase.GetAssetPath(menu);
-                bool writable = string.IsNullOrEmpty(path) || (path.StartsWith("Assets/", StringComparison.Ordinal) && AssetDatabase.IsOpenForEdit(path) && !IsAssetShared(menu, descriptor.gameObject));
+                bool writable = string.IsNullOrEmpty(path);
                 if (writable) { copies[menu] = menu; return menu; }
 
                 var copy = Object.Instantiate(menu);
@@ -646,61 +606,6 @@ namespace Orbiters.MyAvatar.Editor.FaceTracking
             }
             Walk(root);
             return map;
-        }
-
-        private static bool IsAssetShared(Object asset, GameObject root)
-        {
-            string path = AssetDatabase.GetAssetPath(asset);
-            if (string.IsNullOrEmpty(path)) return false;
-            if (!path.StartsWith("Assets/", StringComparison.Ordinal) || !AssetDatabase.IsOpenForEdit(path)) return true;
-            for (int s = 0; s < UnityEngine.SceneManagement.SceneManager.sceneCount; s++)
-            {
-                var scene = UnityEngine.SceneManagement.SceneManager.GetSceneAt(s);
-                if (!scene.isLoaded) continue;
-                foreach (var top in scene.GetRootGameObjects())
-                foreach (var other in top.GetComponentsInChildren<VRCAvatarDescriptor>(true))
-                {
-                    if (other.gameObject == root) continue;
-                    if (other.expressionsMenu == asset || other.expressionParameters == asset) return true;
-                    if (other.baseAnimationLayers != null && other.baseAnimationLayers.Any(l => l.animatorController == asset)) return true;
-                }
-            }
-            var users = ProjectReferences.DirectUsers(new[] { path }, new[] { "t:Prefab", "t:Scene" });
-            if (!users.TryGetValue(path, out var list) || list.Count == 0) return false;
-            var own = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { root.scene.path ?? "" };
-            var stage = UnityEditor.SceneManagement.PrefabStageUtility.GetPrefabStage(root);
-            if (stage != null) own.Add(stage.assetPath);
-            if (path.StartsWith(MenuSave.CopiesFolder + "/", StringComparison.Ordinal) && PrefabUtility.IsPartOfPrefabInstance(root))
-                own.Add(PrefabUtility.GetPrefabAssetPathOfNearestInstanceRoot(root));
-            return list.Any(u => !own.Contains(u));
-        }
-
-        private static HashSet<string> ReferencedParameters(AnimatorController ctrl)
-        {
-            var used = new HashSet<string>(StringComparer.Ordinal);
-            foreach (var layer in ctrl.layers)
-            {
-                if (layer.stateMachine == null) continue;
-                foreach (var t in AllTransitions(layer.stateMachine))
-                    if (t.conditions != null)
-                        foreach (var c in t.conditions)
-                            if (!string.IsNullOrEmpty(c.parameter)) used.Add(c.parameter);
-                foreach (var s in AllStates(layer.stateMachine))
-                    CollectTreeParams(s.motion, used);
-            }
-            return used;
-        }
-
-        private static void CollectTreeParams(Motion m, HashSet<string> used)
-        {
-            if (!(m is BlendTree tree)) return;
-            if (!string.IsNullOrEmpty(tree.blendParameter)) used.Add(tree.blendParameter);
-            if (!string.IsNullOrEmpty(tree.blendParameterY)) used.Add(tree.blendParameterY);
-            foreach (var c in tree.children)
-            {
-                if (!string.IsNullOrEmpty(c.directBlendParameter)) used.Add(c.directBlendParameter);
-                CollectTreeParams(c.motion, used);
-            }
         }
 
         private static string EnsureFolder(string path)

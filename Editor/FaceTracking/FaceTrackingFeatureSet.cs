@@ -139,7 +139,7 @@ namespace Orbiters.MyAvatar.Editor.FaceTracking
             foreach (var parameter in Parameters(template))
             {
                 if (!parameter.networkSynced || !seen.Add(parameter.name)) continue;
-                int bits = VRCExpressionParameters.TypeCost(parameter.valueType);
+                int bits = SyncedCost(parameter);
                 var feature = FeatureOf(parameter.name);
                 if (feature == FaceTrackingFeatures.None) costs.Base += bits;
                 else costs.Features[feature] = (costs.Features.TryGetValue(feature, out int sum) ? sum : 0) + bits;
@@ -153,17 +153,28 @@ namespace Orbiters.MyAvatar.Editor.FaceTracking
 
         /// <summary>The parameters of the template's VRCFury Full Controllers (its face and eye rotation controllers).</summary>
         internal static IEnumerable<VRCExpressionParameters.Parameter> Parameters(GameObject template) =>
-            Assets(template).SelectMany(a => a.parameters ?? Array.Empty<VRCExpressionParameters.Parameter>()).Where(p => p != null && !string.IsNullOrEmpty(p.name));
+            ControllerAssets(template).SelectMany(a => a.asset.parameters ?? Array.Empty<VRCExpressionParameters.Parameter>()).Where(p => p != null && !string.IsNullOrEmpty(p.name));
 
-        private static IEnumerable<VRCExpressionParameters> Assets(GameObject template)
+        internal static IEnumerable<(object feature, VRCExpressionParameters asset)> ControllerAssets(GameObject template)
         {
             if (template == null) yield break;
             foreach (var (_, feature, kind) in VrcFury.Features(template))
             {
                 if (kind != "FullController" || !(VrcFury.Field(feature, "prms") is IEnumerable entries)) continue;
                 foreach (var entry in entries)
-                    if (VrcFury.ObjectReference(entry?.GetType().GetField("parameters")?.GetValue(entry)) is VRCExpressionParameters asset) yield return asset;
+                    if (VrcFury.ObjectReference(VrcFury.Field(entry, "parameters")) is VRCExpressionParameters asset)
+                        yield return (feature, asset);
             }
+        }
+
+        internal static int SyncedCost(VRCExpressionParameters.Parameter p)
+        {
+            if (p == null || !AvatarParameterBudget.IsSynced(p)) return 0;
+#if MYAVATAR_VRCSDK_3_10_6_OR_NEWER
+            return p.GetBitWidthByType();
+#else
+            return VRCExpressionParameters.TypeCost(p.valueType);
+#endif
         }
 
         // Every parameter budget (My Avatar's, the gallery's, the Toolkit's) counts the template as it will upload.

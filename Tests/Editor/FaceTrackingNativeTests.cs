@@ -164,6 +164,8 @@ namespace Orbiters.MyAvatar.Editor.Tests
             CheckGrin(.8f, 0f, 0f, 100f, 0f);
             CheckGrin(.8f, 1f, 100f, 61.4f, 0f);
             CheckGrin(.4f, .5f, 25f, 40.35f, 12.5f);
+            CheckGrin(.8f, .85f, 85f, 67.19f, 0f);
+            CheckGrin(.64f, .85f, 68f, 53.752f, 8.5f);
 
             // Check Rexouium weights, coupled shapes, 80% full frown, and diagonal tongue morphs.
             System.Array.Clear(keys, 0, keys.Length);
@@ -203,7 +205,7 @@ namespace Orbiters.MyAvatar.Editor.Tests
         }
 
         [Test]
-        public void UnsculptedFaceGetsSquintGrinAndEyeWhiteProtectionAndExpressionStrength()
+        public void GenericFaceKeepsItsOwnEyesAndSmileWhileExpressionStrengthStillWorks()
         {
             var root = new GameObject("GenericFace"); owned.Add(root);
             var desc = root.AddComponent<VRCAvatarDescriptor>();
@@ -219,7 +221,9 @@ namespace Orbiters.MyAvatar.Editor.Tests
             var settings = new NativeFaceTrackingSettings();
             settings.KeyOverrides.Add(("EyeConstrictLeft", "Iris_Shrink"));
             var tuning = FaceTrackingNativeBuild.BuildPreviewDescriptor(desc, root.transform, marker, settings);
-            Assert.Greater(tuning.EyeWhite, 0, "Iris_Shrink + EyeWide triggers eye-white protection");
+            Assert.AreEqual(0, tuning.EyeWhite);
+            Assert.AreEqual(0, tuning.Grins);
+            Assert.AreEqual(0, tuning.DiagonalTongues);
 
             var eval = new FaceTrackingNativeEvaluator(desc);
             var keys = new float[FaceTrackingNativeKeys.KeyCount];
@@ -233,10 +237,10 @@ namespace Orbiters.MyAvatar.Editor.Tests
 
             Assert.AreEqual(100f, smr.GetBlendShapeWeight(smr.sharedMesh.GetBlendShapeIndex("EyeClosedLeft")), 0.1f, "blinks stay 100%");
             Assert.AreEqual(70f, smr.GetBlendShapeWeight(smr.sharedMesh.GetBlendShapeIndex("JawOpen")), 0.1f, "expression strength scales jaw");
-            Assert.AreEqual(0f, smr.GetBlendShapeWeight(smr.sharedMesh.GetBlendShapeIndex("Iris_Shrink")), 0.1f, "iris shrink zeroed");
-            Assert.LessOrEqual(smr.GetBlendShapeWeight(smr.sharedMesh.GetBlendShapeIndex("EyeWideLeft")), 25.1f, "wide eyes eased to 25%");
-            Assert.Greater(smr.GetBlendShapeWeight(smr.sharedMesh.GetBlendShapeIndex("CheekSquintLeft")), 20f, "squint grin lifts cheeks");
-            Assert.Greater(smr.GetBlendShapeWeight(smr.sharedMesh.GetBlendShapeIndex("EyeSquintLeft")), 8f, "squint grin lifts lower lids");
+            Assert.AreEqual(70f, smr.GetBlendShapeWeight(smr.sharedMesh.GetBlendShapeIndex("Iris_Shrink")), .1f);
+            Assert.AreEqual(70f, smr.GetBlendShapeWeight(smr.sharedMesh.GetBlendShapeIndex("EyeWideLeft")), .1f);
+            Assert.AreEqual(0f, smr.GetBlendShapeWeight(smr.sharedMesh.GetBlendShapeIndex("CheekSquintLeft")), .1f);
+
         }
         [Test]
         public void EndToEndPawlygonNativeBuildOnRexouiumUsesZeroBitsAndAppliesGrin()
@@ -261,6 +265,8 @@ namespace Orbiters.MyAvatar.Editor.Tests
 
             // Run the real upload preprocessing sequence on a build copy: -11600 -> -11500 (Pawlygon) -> -11400.
             var copy = Object.Instantiate(root); owned.Add(copy);
+            var sourceGuards = FaceTrackingNative.FindComponent(marker.gameObject, FaceTrackingNative.TypeGuards);
+            Assert.IsNotNull(sourceGuards);
             var prepare = new FaceTrackingNativeBuild.Prepare();
             Assert.IsTrue(prepare.OnPreprocessAvatar(copy));
             Assert.IsNull(FaceTrackingNative.FindComponent(copy, FaceTrackingNative.TypePupilEmulation), "pupil emulation stripped on copy when off");
@@ -270,6 +276,8 @@ namespace Orbiters.MyAvatar.Editor.Tests
             var pawlygonHook = System.Activator.CreateInstance(pawlygonHookType);
             Assert.IsTrue((bool)pawlygonHookType.GetMethod("OnPreprocessAvatar").Invoke(pawlygonHook, new object[] { copy }), "Pawlygon -11500 hook succeeded on Rexouium 1.6");
 
+            Assert.IsNotNull(sourceGuards, "Preparing the clone must preserve the authored prefab");
+            Assert.IsNull(FaceTrackingNative.FindComponent(copy, FaceTrackingNative.TypeGuards), "Legacy readers must not create synced bits by default");
             var tune = new FaceTrackingNativeBuild.TuneDescriptor();
             Assert.IsTrue(tune.OnPreprocessAvatar(copy));
 
@@ -290,6 +298,9 @@ namespace Orbiters.MyAvatar.Editor.Tests
             Assert.AreEqual(100f, copyBody.GetBlendShapeWeight(copyBody.sharedMesh.GetBlendShapeIndex("Grin_L")), 0.2f);
             Assert.AreEqual(61.4f, copyBody.GetBlendShapeWeight(copyBody.sharedMesh.GetBlendShapeIndex("LipTrack_LipSmileLeft")), 0.2f);
             Assert.AreEqual(0f, copyBody.GetBlendShapeWeight(copyBody.sharedMesh.GetBlendShapeIndex("LipTrack_LipCornerTopUp_L")), 0.2f);
+            copyDesc.faceTrackingParameterBehaviors.Add(FaceTrackingNativeBuild.CreateBlendshapeBehavior("Grin_L", "MissingTrackingInput", FaceTrackingNative.BaseSetName));
+            UnityEngine.TestTools.LogAssert.Expect(LogType.Error, new System.Text.RegularExpressions.Regex("merged face tracking expressions"));
+            Assert.IsFalse(new FaceTrackingNativeBuild.ValidateMergedDescriptor().OnPreprocessAvatar(copy));
         }
 #endif
 
@@ -314,7 +325,7 @@ namespace Orbiters.MyAvatar.Editor.Tests
             Assert.AreEqual(120, report.CurrentSyncedBits);
             Assert.Greater(report.LegacyExtraBits, 100, "full face legacy template adds >100 synced bits");
             Assert.AreEqual(ParameterBudget.MaxSyncedBits - (120 + report.LegacyExtraBits), report.RemainingAfterLegacy);
-            Assert.IsTrue(report.OverBudgetWithLegacy, "120 + 138 = 258 exceeds VRChat's 256-bit limit");
+            Assert.IsTrue(report.OverBudgetWithLegacy, "This avatar and the extra template bits exceed VRChat's 256-bit limit");
             string text = FaceTrackingSection.LegacyBitsWarningText(report);
             StringAssert.Contains($"+{report.LegacyExtraBits}", text);
             StringAssert.Contains("over VRChat", text);
@@ -373,7 +384,11 @@ namespace Orbiters.MyAvatar.Editor.Tests
             };
             desc.expressionsMenu = menu;
 
-            var plan = FaceTrackingMigration.Inspect(root.transform);
+            var automatic = FaceTrackingMigration.Inspect(root.transform);
+            Assert.AreEqual(0, automatic.Parameters.Count, "Creators can reuse tracking parameters");
+            Assert.AreEqual(0, automatic.Layers.Count, "Reading a tracking key is not evidence that the template owns a layer");
+            Assert.AreEqual(0, automatic.Menus.Count);
+            var plan = FaceTrackingMigration.Inspect(root.transform, includeCustom: true);
             Assert.IsTrue(plan.HasAnything);
             Assert.AreEqual(1, plan.Objects.Count);
             Assert.AreEqual(2, plan.Parameters.Count);
@@ -395,7 +410,218 @@ namespace Orbiters.MyAvatar.Editor.Tests
             Assert.AreEqual(3, desc.expressionParameters.parameters.Length, "Undo restores expression parameters");
             Assert.AreEqual(2, fx.layers.Length, "Undo restores FX layers");
             Assert.AreEqual(2, menu.controls.Count, "Undo restores menu controls");
+            var stale = FaceTrackingMigration.Inspect(root.transform, true);
+            var replacement = Object.Instantiate(prms); owned.Add(replacement);
+            desc.expressionParameters = replacement;
+            Assert.IsNotNull(FaceTrackingMigration.Execute(root.transform, stale, false));
+            Assert.AreEqual(3, replacement.parameters.Length);
+            Assert.IsNotNull(root.transform.Find("VF_SRanipal_VRCFT"));
         }
+
+        [TestCase("VF_UE_VRCFT", 168)]
+        [TestCase("VF_UE_TongueSteps_VRCFT", 168)]
+        [TestCase("VF_ARKit_VRCFT", 142)]
+        [TestCase("VF_SRanipal_VRCFT", 139)]
+        public void ReferenceBitEstimatesMatchTheShippedLegacyParameterAssets(string template, int expected)
+        {
+            if (!FaceTrackingDetection.TemplatesInstalled) Assert.Ignore("Needs the legacy templates.");
+            if (UnityEditor.PackageManager.PackageInfo.FindForAssetPath(FaceTrackingDetection.PackageFolder)?.version != "7.0.5")
+                Assert.Ignore("The pre-download estimate uses the 7.0.5 reference assets.");
+            var prefab = AssetDatabase.FindAssets(template + " t:Prefab", new[] { FaceTrackingDetection.PackageFolder })
+                .Select(AssetDatabase.GUIDToAssetPath)
+                .First(path => System.IO.Path.GetFileNameWithoutExtension(path) == template);
+            var asset = AssetDatabase.LoadAssetAtPath<GameObject>(prefab);
+            var costs = FaceTrackingFeatureSet.CostsOf(asset);
+            var reference = FaceTrackingStandard.All.First(standard => standard.Prefab == template);
+            Assert.AreEqual(6, costs.Base, "The debug prefab contributes a synced boolean.");
+            Assert.AreEqual(expected, costs.All);
+            Assert.AreEqual(costs.All, reference.BitsFor(true, true));
+            Assert.AreEqual(costs.Base, reference.BitsFor(false, false));
+        }
+
+        [Test]
+        public void NativeDownloadCompletionReviewsLegacyAddedDuringImport()
+        {
+            var root = new GameObject("Avatar"); owned.Add(root);
+            root.AddComponent<VRCAvatarDescriptor>();
+            var legacy = new GameObject("Existing setup");
+            legacy.transform.SetParent(root.transform, false);
+            var marker = legacy.AddComponent<MyAvatarFaceTracking>();
+            marker.mode = FaceTrackingMode.Legacy;
+            StringAssert.Contains("confirm", FaceTrackingSetup.FinishNative(root));
+            Assert.AreSame(marker, root.GetComponentInChildren<MyAvatarFaceTracking>());
+        }
+
+        [Test]
+        public void MigrationPreservesAvatarRootAndChildrenAttachedToMarker()
+        {
+            var root = new GameObject("Avatar"); owned.Add(root);
+            root.AddComponent<VRCAvatarDescriptor>();
+            var rootMarker = root.AddComponent<MyAvatarFaceTracking>();
+            Assert.IsNotEmpty(FaceTrackingMigration.Execute(root.transform, null, false));
+            Assert.IsTrue(root.activeSelf);
+            Assert.AreEqual("Untagged", root.tag);
+            Object.DestroyImmediate(rootMarker);
+            var holder = new GameObject("Legacy");
+            holder.transform.SetParent(root.transform, false);
+            var marker = holder.AddComponent<MyAvatarFaceTracking>();
+            var outfit = new GameObject("Clothing");
+            outfit.transform.SetParent(holder.transform, false);
+            Assert.IsNotEmpty(FaceTrackingMigration.Execute(root.transform, null, false));
+            Assert.IsNotEmpty(FaceTrackingSetup.Remove(marker));
+            Assert.AreSame(holder.transform, outfit.transform.parent);
+        }
+
+        [Test]
+        public void MigratingAPrefabInstanceRestoresSharedAssetsAndTheNestedTemplateInOneUndo()
+        {
+            if (!FaceTrackingNative.SdkSupported || !FaceTrackingNative.PawlygonInstalled || !FaceTrackingDetection.TemplatesInstalled)
+                Assert.Ignore("Needs the native and legacy templates.");
+            string folder = "Assets/FaceTrackingReview_" + System.Guid.NewGuid().ToString("N");
+            AssetDatabase.CreateFolder("Assets", folder.Substring("Assets/".Length));
+            var generated = new List<string>();
+            try
+            {
+                var root = new GameObject("Avatar"); owned.Add(root);
+                var descriptor = root.AddComponent<VRCAvatarDescriptor>();
+                var smr = new GameObject("Body").AddComponent<SkinnedMeshRenderer>();
+                smr.transform.SetParent(root.transform, false);
+                var mesh = MakeMesh(Rexouium16);
+                owned.Remove(mesh);
+                AssetDatabase.CreateAsset(mesh, folder + "/Body.asset");
+                smr.sharedMesh = mesh;
+                descriptor.VisemeSkinnedMesh = smr;
+                var shared = ScriptableObject.CreateInstance<VRCExpressionParameters>();
+                shared.parameters = new[] { new VRCExpressionParameters.Parameter { name = "FT/v2/JawOpen", valueType = VRCExpressionParameters.ValueType.Float, networkSynced = true } };
+                AssetDatabase.CreateAsset(shared, folder + "/Shared.asset");
+                descriptor.customExpressions = true;
+                descriptor.expressionParameters = shared;
+                Assert.IsNull(FaceTrackingSetup.Apply(root.transform, FaceTrackingDetection.Inspect(root.transform)));
+                var prefab = PrefabUtility.SaveAsPrefabAsset(root, folder + "/Avatar.prefab");
+                var instance = (GameObject)PrefabUtility.InstantiatePrefab(prefab);
+                owned.Add(instance);
+                var variant = PrefabUtility.SaveAsPrefabAsset(instance, folder + "/Variant.prefab");
+                var selected = (GameObject)PrefabUtility.InstantiatePrefab(variant);
+                owned.Add(selected);
+                var chosen = selected.GetComponent<VRCAvatarDescriptor>();
+                var plan = FaceTrackingMigration.Inspect(selected.transform, true);
+                Assert.IsEmpty(plan.Blockers);
+                Assert.AreEqual(1, plan.Objects.Count);
+                Assert.IsNull(FaceTrackingMigration.Execute(selected.transform, plan, true));
+                Assert.AreNotSame(shared, chosen.expressionParameters);
+                generated.Add(AssetDatabase.GetAssetPath(chosen.expressionParameters));
+                Assert.AreEqual(0, chosen.expressionParameters.parameters.Length);
+                Assert.AreEqual(1, shared.parameters.Length);
+                Assert.IsTrue(FaceTrackingDetection.Inspect(selected.transform).IsNative);
+                Assert.IsTrue(FaceTrackingDetection.Inspect(instance.transform).IsLegacy);
+                Undo.PerformUndo();
+                Assert.AreSame(shared, chosen.expressionParameters);
+                Assert.IsTrue(FaceTrackingDetection.Inspect(selected.transform).IsLegacy);
+                Assert.IsFalse(selected.GetComponentsInChildren<MyAvatarFaceTracking>(true).Any(m => m.mode == FaceTrackingMode.Native));
+            }
+            finally
+            {
+                foreach (string path in generated)
+                    if (!string.IsNullOrEmpty(path) && AssetDatabase.LoadMainAssetAtPath(path) != null) AssetDatabase.DeleteAsset(path);
+                AssetDatabase.DeleteAsset(folder);
+            }
+        }
+
+        [Test]
+        public void CyclicCreatorMenusArePreserved()
+        {
+            var root = new GameObject("Avatar"); owned.Add(root);
+            var desc = root.AddComponent<VRCAvatarDescriptor>();
+            var menu = ScriptableObject.CreateInstance<VRCExpressionsMenu>(); owned.Add(menu);
+            menu.controls = new List<VRCExpressionsMenu.Control> { new VRCExpressionsMenu.Control {
+                name = "Face tracking", type = VRCExpressionsMenu.Control.ControlType.SubMenu, subMenu = menu
+            }};
+            desc.expressionsMenu = menu;
+            Assert.IsFalse(FaceTrackingMigration.Inspect(root.transform, true).HasAnything);
+            Assert.AreSame(menu, menu.controls[0].subMenu);
+        }
+
+#if MYAVATAR_VRCSDK_3_10_6_OR_NEWER
+        [Test]
+        public void BudgetUsesSdkWidthsAtAndOverTheLimit()
+        {
+            var root = new GameObject("Avatar"); owned.Add(root);
+            var desc = root.AddComponent<VRCAvatarDescriptor>();
+            var body = new GameObject("Body").AddComponent<SkinnedMeshRenderer>();
+            body.transform.SetParent(root.transform, false);
+            body.sharedMesh = MakeMesh(Rexouium16);
+            desc.customExpressions = true;
+            var asset = ScriptableObject.CreateInstance<VRCExpressionParameters>(); owned.Add(asset);
+            desc.expressionParameters = asset;
+            var parameters = new List<VRCExpressionParameters.Parameter> {
+                new VRCExpressionParameters.Parameter { name = "Dial", valueType = VRCExpressionParameters.ValueType.Float, bitWidth = 3, networkSynced = true }
+            };
+            asset.parameters = parameters.ToArray();
+            Assert.AreEqual(3, asset.CalcTotalCost());
+            var report = FaceTrackingDetection.Inspect(root.transform);
+            Assert.AreEqual(asset.CalcTotalCost(), report.CurrentSyncedBits);
+            int room = report.RemainingAfterLegacy;
+            for (int i = 0; i <= room; i++)
+            {
+                if (i == room) Assert.AreEqual(0, FaceTrackingDetection.Inspect(root.transform).RemainingAfterLegacy);
+                parameters.Add(new VRCExpressionParameters.Parameter { name = "Toggle" + i, valueType = VRCExpressionParameters.ValueType.Bool, networkSynced = true });
+                asset.parameters = parameters.ToArray();
+            }
+            Assert.AreEqual(-1, FaceTrackingDetection.Inspect(root.transform).RemainingAfterLegacy);
+        }
+
+        [Test]
+        public void PartialNativeFaceCanStartWithoutACompleteLegacyStandard()
+        {
+            if (!FaceTrackingNative.PawlygonInstalled) Assert.Ignore("Needs the native template.");
+            var root = new GameObject("Partial"); owned.Add(root);
+            root.AddComponent<VRCAvatarDescriptor>();
+            var body = new GameObject("Body").AddComponent<SkinnedMeshRenderer>();
+            body.transform.SetParent(root.transform, false);
+            body.sharedMesh = MakeMesh("JawOpen");
+            var report = FaceTrackingDetection.Inspect(root.transform);
+            Assert.IsFalse(report.Ready);
+            Assert.IsTrue(report.NativeReady);
+            Assert.IsNull(FaceTrackingSetup.StartNative(null, root.transform));
+            Assert.IsTrue(FaceTrackingDetection.Inspect(root.transform).IsNative);
+        }
+
+        [Test]
+        public void SetupPreservesTheCreatorsOtherExpressionSets()
+        {
+            var root = new GameObject("Avatar"); owned.Add(root);
+            var d = root.AddComponent<VRCAvatarDescriptor>();
+            var smr = new GameObject("Body").AddComponent<SkinnedMeshRenderer>();
+            smr.transform.SetParent(root.transform, false);
+            smr.sharedMesh = MakeMesh(Rexouium16);
+            d.enableFaceTracking = true;
+            d.useAllTrackingKeys = true;
+            var extra = new VRCAvatarDescriptor.FaceTrackingBlendshapesSet {
+                setName = "Creator smile", setWeight = .4f, faceTrackingBlendshapeNames = new string[102],
+                faceTrackingBlendshapeMultipliers = Enumerable.Repeat(1f, 102).ToArray()
+            };
+            int key = FaceTrackingNativeKeys.IndexOf("MouthCornerPullLeft");
+            extra.faceTrackingBlendshapeNames[key] = "Grin_L";
+            var behavior = FaceTrackingNativeBuild.CreateBlendshapeBehavior("Grin_L", "JawOpen", extra.setName);
+            d.faceTrackingBlendshapesSetList = new List<VRCAvatarDescriptor.FaceTrackingBlendshapesSet> { extra };
+            d.faceTrackingParameterBehaviors = new List<VRCAvatarDescriptor.FaceTrackingParameterBehavior> { behavior };
+            FaceTrackingNativeBuild.ApplyTuning(d, smr.sharedMesh, true, 1.5f);
+            Assert.AreEqual(1f, extra.faceTrackingBlendshapeMultipliers[key]);
+            Assert.AreEqual("Grin_L", extra.faceTrackingBlendshapeNames[key]);
+            Assert.Contains(behavior, d.faceTrackingParameterBehaviors);
+            Assert.AreEqual("JawOpen", behavior.customExpression);
+        }
+
+        [Test]
+        public void MissingNativePrefabStopsTheBuild()
+        {
+            var root = new GameObject("Avatar"); owned.Add(root);
+            root.AddComponent<VRCAvatarDescriptor>();
+            root.AddComponent<MyAvatarFaceTracking>().mode = FaceTrackingMode.Native;
+            UnityEngine.TestTools.LogAssert.Expect(LogType.Error, new System.Text.RegularExpressions.Regex("Pawlygon"));
+            Assert.IsFalse(new FaceTrackingNativeBuild.Prepare().OnPreprocessAvatar(root));
+        }
+#endif
 
         [Test]
         public void NativeFxGuardUsesZeroSyncedBitsAndGatesExpressionsBlinksAndEarMouth()
@@ -461,6 +687,7 @@ namespace Orbiters.MyAvatar.Editor.Tests
         [Test]
         public void PerformanceRankThresholdsMatchVrchatSdkSpec()
         {
+            Assert.AreEqual(8, FaceTrackingNative.CountExpressionOps("clamp(JawOpen * 1.25, 0, 1) + Voice"));
             Assert.AreEqual("Excellent", FaceTrackingNative.PerformanceRank(2000, 10));
             Assert.AreEqual("Good", FaceTrackingNative.PerformanceRank(2001, 10));
             Assert.AreEqual("Good", FaceTrackingNative.PerformanceRank(100, 20));

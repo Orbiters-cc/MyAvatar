@@ -121,7 +121,7 @@
         "reason": "Tests the avatar's audio-reactive materials in the editor."
       },
       "net.pawlygon.vrc-facetracking": {
-        "version": ">=2.3.0 <3.0.0",
+        "version": "2.3.0",
         "displayName": "Pawlygon VRC Facetracking",
         "reason": "Sets up VRChat's native face tracking (0 synced parameter bits) non-destructively at upload."
       },
