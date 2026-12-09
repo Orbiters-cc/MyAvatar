@@ -1,5 +1,13 @@
 # My Avatar
 
+## 0.11.0 — 2026-12-09
+
+- **Native VRChat face tracking by default.** On VRChat SDK 3.10.6 or newer, face tracking is set up with VRChat's own face tracking through Pawlygon's VRC Facetracking template (downloaded from its repository when you confirm). The default setup adds zero synced avatar parameter bits and works with Selfie Expression, face-tracked headsets and OSC. On an older SDK, My Avatar shows the update plan before changing any package.
+- **Rexouium keeps its smile.** The sculpted grin and the tuned mouth, cheek, brow and tongue weights carry over to native face tracking, and Rexouium 1.6's own shape names map without renaming. Other faces use their matching native shapes, and your own expression sets stay as you made them.
+- **Settings where you look for them.** Smile and mouth weights, expression strength, voice and mouth blending, eye movement and the pause of hand gestures and blinks sit in the quick settings with a live preview. Tracked meshes, anti-clipping limits and the optional in-game menus are under Advanced, each with its estimated parameter cost.
+- **Legacy face tracking stays available**, with its estimated cost on this avatar's 256-bit budget shown first. Switching to native lists what will be removed, leaves your own and shared content alone and is one Undo step.
+- **An upload stops instead of going out with broken tracking** when the template or one of its inputs is missing.
+
 ## 0.10.6 — 2026-12-03
 
 - **Edit thumbnail: Save, Cancel, Browse.** Save takes the thumbnail as shown, applies it, keeps the arrangement and closes. Cancel changes nothing (and asks once whether to keep a changed arrangement). The photoshoot reopens where it was left, also after a restart or in a copy of the project (needs Toolkit 0.5.12).
