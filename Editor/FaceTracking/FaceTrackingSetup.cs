@@ -21,7 +21,7 @@ namespace Orbiters.MyAvatar.Editor.FaceTracking
         internal const string TemplateFace = "Body";
         /// <summary>The downloads legacy face tracking needs, and the avatars waiting for them.</summary>
         internal static readonly PackageSetup Downloads = new PackageSetup("FaceTracking", "face tracking", "VRCFury or Adjerry91’s Face Tracking Templates",
-            () => VrcFury.Installed && FaceTrackingDetection.TemplatesInstalled, Finish);
+            () => VrcFury.Installed && FaceTrackingDetection.TemplatesInstalled, FinishLegacy);
         /// <summary>The downloads native face tracking needs (Pawlygon VRC Facetracking and SDK 3.10.6+), and avatars waiting for them.</summary>
         internal static readonly PackageSetup DownloadsNative = new PackageSetup("FaceTrackingNative", "native face tracking", "Pawlygon VRC Facetracking",
             () => FaceTrackingNative.SdkSupported && FaceTrackingNative.PawlygonInstalled, FinishNative);
@@ -294,10 +294,42 @@ namespace Orbiters.MyAvatar.Editor.FaceTracking
             DownloadsNative.Resume();
         }
 
-        private static string Finish(GameObject root)
+        // The native setup the user confirmed replacing in "Switch to legacy" before its packages were downloaded, per avatar root.
+        private const string LegacySwitchKey = "Orbiters.MyAvatar.FaceTracking.ConfirmedLegacySwitch.";
+
+        /// <summary>
+        /// The user confirmed switching <paramref name="nativeMarker"/> to legacy and the packages are downloading: the switch
+        /// finishes by itself once they are imported, if the avatar still has that same native setup.
+        /// </summary>
+        internal static void ConfirmLegacySwitch(Transform root, MyAvatarFaceTracking nativeMarker)
+        {
+            if (root == null || nativeMarker == null) return;
+            SessionState.SetInt(LegacySwitchKey + root.gameObject.GetInstanceID(), nativeMarker.GetInstanceID());
+        }
+
+        /// <summary>The switch confirmed for <paramref name="root"/> was cancelled before its download started.</summary>
+        internal static void ForgetLegacySwitch(Transform root)
+        {
+            if (root != null) SessionState.EraseInt(LegacySwitchKey + root.gameObject.GetInstanceID());
+        }
+
+        internal static string FinishLegacy(GameObject root)
         {
             var report = FaceTrackingDetection.Inspect(root.transform);
-            if (report.IsNative || report.ExistingIsNative) return "Legacy packages are ready. Select Switch to legacy to confirm replacing the native setup.";
+            if (report.IsNative || report.ExistingIsNative)
+            {
+                string key = LegacySwitchKey + root.GetInstanceID();
+                int confirmed = SessionState.GetInt(key, 0);
+                SessionState.EraseInt(key);
+                // Confirmed in the switch prompt, and still the same setup: switch now, without asking twice.
+                if (confirmed != 0 && report.IsNative && report.Ours != null && report.Ours.GetInstanceID() == confirmed)
+                {
+                    string switched = SwitchNativeToLegacy(report.Ours, root.transform);
+                    if (switched == null) Debug.Log("[My Avatar] Face tracking switched to Adjerry91’s legacy template on " + root.name + ".");
+                    return switched;
+                }
+                return "Legacy packages are ready. Select Switch to legacy to confirm replacing the native setup.";
+            }
             string problem = report.SetUp ? null : report.Ready ? Apply(root.transform, report) : "the face no longer has enough face tracking blendshapes";
             if (problem == null) Debug.Log("[My Avatar] Face tracking set up on " + root.name + " with Adjerry91’s " + report.Standard.Label + " template.");
             return problem;

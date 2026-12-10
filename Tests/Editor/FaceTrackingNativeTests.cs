@@ -500,6 +500,37 @@ namespace Orbiters.MyAvatar.Editor.Tests
             Assert.AreSame(marker, root.GetComponentInChildren<MyAvatarFaceTracking>());
         }
 
+        // "Switch to legacy" on a project without the legacy packages: the user confirms the switch, the packages download,
+        // and the switch must finish once they are imported, not stop at "Select Switch to legacy" (a second confirmation).
+        [Test]
+        public void LegacyDownloadConfirmedInTheSwitchPromptFinishesTheSwitch()
+        {
+            if (!FaceTrackingNative.SdkSupported || !FaceTrackingNative.PawlygonInstalled || !FaceTrackingDetection.TemplatesInstalled || !Orbiters.Toolkit.Editor.VRChat.VrcFury.Installed)
+                Assert.Ignore("Needs the native and legacy templates and VRCFury.");
+            var root = new GameObject("Avatar"); owned.Add(root);
+            var descriptor = root.AddComponent<VRCAvatarDescriptor>();
+            var smr = new GameObject("Body").AddComponent<SkinnedMeshRenderer>();
+            smr.transform.SetParent(root.transform, false);
+            smr.sharedMesh = MakeMesh(Rexouium16);
+            descriptor.VisemeSkinnedMesh = smr;
+            Assert.IsNull(FaceTrackingSetup.ApplyNative(root.transform, FaceTrackingDetection.Inspect(root.transform)));
+            var native = FaceTrackingDetection.Inspect(root.transform);
+            Assert.IsTrue(native.IsNative);
+
+            // Not confirmed in the prompt (a download asked from elsewhere): the native setup stays and the note says what to do.
+            StringAssert.Contains("confirm", FaceTrackingSetup.FinishLegacy(root));
+            Assert.IsTrue(FaceTrackingDetection.Inspect(root.transform).IsNative);
+
+            FaceTrackingSetup.ConfirmLegacySwitch(root.transform, native.Ours);
+            Assert.IsNull(FaceTrackingSetup.FinishLegacy(root));
+            var after = FaceTrackingDetection.Inspect(root.transform);
+            Assert.IsTrue(after.IsLegacy, "the confirmed switch finished after the download");
+            Assert.IsFalse(after.IsNative);
+
+            // The confirmation is used once: another download does not switch anything by itself.
+            FaceTrackingSetup.ForgetLegacySwitch(root.transform);
+        }
+
         [Test]
         public void MigrationPreservesAvatarRootAndChildrenAttachedToMarker()
         {

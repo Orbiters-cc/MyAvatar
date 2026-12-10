@@ -168,14 +168,18 @@ namespace Orbiters.MyAvatar.Editor
             var row = new VisualElement(); row.AddToClassList("ft-migrate__actions"); card.Add(row);
             var missing = FaceTrackingSetup.Missing();
             Button confirm = null;
-            confirm = MyAvatarEditor.PressButton(missing.Count > 0 ? "Download legacy before switching" : "Switch to legacy", () =>
+            confirm = MyAvatarEditor.PressButton(missing.Count > 0 ? "Download legacy and switch" : "Switch to legacy", () =>
             {
                 confirm.SetEnabled(false);
                 if (missing.Count > 0)
                 {
                     plan.Clear();
+                    // Confirmed here: the switch finishes once the download is imported (FaceTrackingSetup.FinishLegacy).
+                    FaceTrackingSetup.ConfirmLegacySwitch(root.transform, marker);
+                    var switchRoot = root.transform;
                     plan.Add(new PackageSetupPrompt(FaceTrackingSetup.Downloads, avatar, missing, "legacy face tracking", (result, warning) =>
                     {
+                        if (result == null || warning) FaceTrackingSetup.ForgetLegacySwitch(switchRoot);
                         plan.Clear();
                         SetNote(result, warning);
                         shown = null;
