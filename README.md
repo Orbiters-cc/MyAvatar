@@ -1,5 +1,11 @@
 # My Avatar
 
+## 0.11.1 — 2026-12-10
+
+- The values of the face tracking quick-settings sliders stay inside their card instead of being cut off at the right edge.
+- In the face tracking live test, "Shapes only" eye movement puts the eyes back to straight instead of leaving them where they last looked.
+- Switching from native to legacy face tracking when the legacy templates still need downloading finishes on its own once the download is imported, as a single Undo step. The button reads "Download legacy and switch".
+
 ## 0.11.0 — 2026-12-09
 
 - **Native VRChat face tracking by default.** On VRChat SDK 3.10.6 or newer, face tracking is set up with VRChat's own face tracking through Pawlygon's VRC Facetracking template (downloaded from its repository when you confirm). The default setup adds zero synced avatar parameter bits and works with Selfie Expression, face-tracked headsets and OSC. On an older SDK, My Avatar shows the update plan before changing any package.
