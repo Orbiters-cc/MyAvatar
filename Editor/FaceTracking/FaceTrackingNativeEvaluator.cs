@@ -421,8 +421,14 @@ namespace Orbiters.MyAvatar.Editor.FaceTracking
         {
             if (!hasEyeRest || descriptor == null || !descriptor.enableEyeLook) return;
             var eye = descriptor.customEyeLookSettings;
-            if (eye.eyeGazeMode == VRCAvatarDescriptor.CustomEyeLookSettings.EyeGazeMode.FaceTracking) return;
             if (eye.leftEye == null || eye.rightEye == null) return;
+            // Shapes only: tracking leaves the eye bones looking straight (a gaze from an earlier mode must not stay behind).
+            if (eye.eyeGazeMode == VRCAvatarDescriptor.CustomEyeLookSettings.EyeGazeMode.FaceTracking)
+            {
+                eye.leftEye.localRotation = leftEyeRest;
+                eye.rightEye.localRotation = rightEyeRest;
+                return;
+            }
 
             // Left eye: out=Left (4), in=Right (5), up (6), down (7). Right eye: out=Right (0), in=Left (1), up (2), down (3).
             Quaternion leftYaw = keys[4] >= keys[5]

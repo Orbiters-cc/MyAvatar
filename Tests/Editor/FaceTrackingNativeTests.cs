@@ -257,6 +257,40 @@ namespace Orbiters.MyAvatar.Editor.Tests
 
         }
         [Test]
+        public void ShapesOnlyEyeMovementPutsEyeBonesBackToStraight()
+        {
+            var root = new GameObject("EyeAvatar"); owned.Add(root);
+            var desc = root.AddComponent<VRCAvatarDescriptor>();
+            desc.enableFaceTracking = true;
+            desc.useAllTrackingKeys = true;
+            desc.enableEyeLook = true;
+            var left = new GameObject("LeftEye").transform; left.SetParent(root.transform, false);
+            var right = new GameObject("RightEye").transform; right.SetParent(root.transform, false);
+            var eye = desc.customEyeLookSettings;
+            eye.leftEye = left; eye.rightEye = right;
+            eye.eyesLookingStraight = new VRCAvatarDescriptor.CustomEyeLookSettings.EyeRotations { left = Quaternion.identity, right = Quaternion.identity };
+            var turned = Quaternion.Euler(0f, -30f, 0f);
+            eye.eyesLookingLeft = new VRCAvatarDescriptor.CustomEyeLookSettings.EyeRotations { left = turned, right = turned };
+            eye.eyesLookingRight = new VRCAvatarDescriptor.CustomEyeLookSettings.EyeRotations { left = Quaternion.Inverse(turned), right = Quaternion.Inverse(turned) };
+            eye.eyesLookingUp = eye.eyesLookingDown = eye.eyesLookingStraight;
+            eye.eyeGazeMode = VRCAvatarDescriptor.CustomEyeLookSettings.EyeGazeMode.BoneRotation;
+            desc.customEyeLookSettings = eye;
+
+            var keys = new float[FaceTrackingNativeKeys.KeyCount];
+            keys[FaceTrackingNativeKeys.IndexOf("EyeLookOutLeft")] = 1f;
+            keys[FaceTrackingNativeKeys.IndexOf("EyeLookInRight")] = 1f;
+            new FaceTrackingNativeEvaluator(desc).EvaluateKeys(keys);
+            Assert.Greater(Quaternion.Angle(Quaternion.identity, left.localRotation), 20f, "bones mode turns the eye");
+
+            // The quick setting switched to Shapes only (the preview builds a new evaluator for the same copy).
+            eye.eyeGazeMode = VRCAvatarDescriptor.CustomEyeLookSettings.EyeGazeMode.FaceTracking;
+            desc.customEyeLookSettings = eye;
+            new FaceTrackingNativeEvaluator(desc).EvaluateKeys(keys);
+            Assert.Less(Quaternion.Angle(Quaternion.identity, left.localRotation), .01f, "shapes only: the left eye bone looks straight again");
+            Assert.Less(Quaternion.Angle(Quaternion.identity, right.localRotation), .01f, "shapes only: the right eye bone looks straight again");
+        }
+
+        [Test]
         public void EndToEndPawlygonNativeBuildOnRexouiumUsesZeroBitsAndAppliesGrin()
         {
             if (!FaceTrackingNative.PawlygonInstalled) Assert.Ignore("Pawlygon VRC Facetracking is not installed.");
