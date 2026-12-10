@@ -92,6 +92,20 @@ namespace Orbiters.MyAvatar.Editor.Tests
             Assert.AreEqual("MouthUpperUpLeft", resolved["MouthUpperUpLeft"]);
         }
 
+        // In an Inspector, Unity sizes a field as an inspector field: the slider kept that width and pushed its value
+        // ("100%", "50%") past the card's edge. The slider must give way to its label and value.
+        [Test]
+        public void QuickSettingsSlidersShrinkSoTheirValueStaysInTheCard()
+        {
+            string uss = System.IO.File.ReadAllText("Packages/orbiters.myavatar/Editor/UI/face-tracking.uss");
+            var rule = System.Text.RegularExpressions.Regex.Match(uss, @"\.ft-slider-row__slider\s*\{([^}]*)\}");
+            Assert.IsTrue(rule.Success, "slider rule");
+            string body = rule.Groups[1].Value.Replace(" ", "");
+            StringAssert.Contains("min-width:0", body);
+            StringAssert.Contains("flex-shrink:1", body);
+            StringAssert.Contains("flex-basis:0", body);
+        }
+
         [Test]
         public void NativeExpressionEvaluatorHandlesArithmeticAndFunctions()
         {

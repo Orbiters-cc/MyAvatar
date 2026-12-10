@@ -199,7 +199,7 @@
 
 .ft-slider-row { flex-direction: row; align-items: center; margin-top: 6px; padding: 6px 10px; border-radius: 12px; background-color: #2a2a2a; }
 .ft-slider-row__label { width: 106px; flex-shrink: 0; margin: 0 8px 0 0; padding: 0; font-size: 11px; color: #d9d9d9; }
-.ft-slider-row__slider { flex-grow: 1; margin: 0; }
+.ft-slider-row__slider { flex-grow: 1; flex-shrink: 1; flex-basis: 0; min-width: 0; margin: 0; }
 .ft-slider-row__value { width: 42px; flex-shrink: 0; margin: 0 0 0 8px; padding: 0; font-size: 11px; color: #ffffff; -unity-font-style: bold; -unity-text-align: middle-right; }
 
 .ft-adv { margin-top: 12px; border-top-width: 1px; border-color: rgba(255, 255, 255, 0.06); }
