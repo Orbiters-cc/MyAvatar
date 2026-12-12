@@ -142,14 +142,41 @@ namespace Orbiters.MyAvatar.Editor.Locomotion
             return false;
         }
 
-        /// <summary>Leaves <paramref name="others"/> out of uploads (tagged EditorOnly, recorded in the current Undo step): GoGoLoco takes their place.</summary>
+        /// <summary>
+        /// Leaves <paramref name="others"/> out of uploads (tagged EditorOnly, recorded in the current Undo step): GoGoLoco takes
+        /// their place. Each keeps a <see cref="MyAvatarLeftOut"/> mark with its own tag, which <see cref="Remove"/> gives back.
+        /// </summary>
         internal static void LeaveOut(IEnumerable<GameObject> others)
         {
             foreach (var other in others ?? Enumerable.Empty<GameObject>())
             {
-                if (other == null) continue;
+                if (other == null || other.CompareTag("EditorOnly")) continue;
+                string previous = other.tag;
                 Undo.RecordObject(other, "Add GoGoLoco");
                 other.tag = "EditorOnly";
+                // Not ?? : in the editor a missing component reads as a fake null.
+                var mark = other.GetComponent<MyAvatarLeftOut>();
+                if (mark == null) mark = Undo.AddComponent<MyAvatarLeftOut>(other);
+                Undo.RecordObject(mark, "Add GoGoLoco");
+                mark.madeWayFor = "GoGoLoco";
+                mark.previousTag = previous;
+            }
+        }
+
+        /// <summary>
+        /// Puts back into uploads what <see cref="LeaveOut"/> left out on the avatar of <paramref name="root"/> (its own tag,
+        /// the mark removed, in the current Undo step). An object the person tagged EditorOnly themselves has no mark and stays.
+        /// </summary>
+        internal static void BringBack(Transform root)
+        {
+            if (root == null) return;
+            foreach (var mark in root.GetComponentsInChildren<MyAvatarLeftOut>(true))
+            {
+                if (mark == null || mark.madeWayFor != "GoGoLoco") continue;
+                var other = mark.gameObject;
+                Undo.RecordObject(other, "Remove GoGoLoco");
+                if (other.CompareTag("EditorOnly")) other.tag = string.IsNullOrEmpty(mark.previousTag) ? "Untagged" : mark.previousTag;
+                Undo.DestroyObjectImmediate(mark);
             }
         }
 
@@ -201,10 +228,14 @@ namespace Orbiters.MyAvatar.Editor.Locomotion
             var prefab = AssetDatabase.LoadAssetAtPath<GameObject>(path);
             if (prefab == null) return "The installed GoGoLoco has no “" + Path.GetFileNameWithoutExtension(path) + "”: update GoGoLoco in the Creator Companion.";
             var others = OtherLocomotion(root, null);
+            Undo.IncrementCurrentGroup();
+            int group = Undo.GetCurrentGroup();
             var instance = (GameObject)PrefabUtility.InstantiatePrefab(prefab, root);
             Undo.RegisterCreatedObjectUndo(instance, "Add GoGoLoco");
             // In the same Undo step: the avatar's other locomotion makes way (VRCFury would stop every upload with both).
             LeaveOut(others);
+            Undo.SetCurrentGroupName("Add GoGoLoco");
+            Undo.CollapseUndoOperations(group);
             return null;
         }
 
@@ -276,14 +307,13 @@ namespace Orbiters.MyAvatar.Editor.Locomotion
         {
             if (!Removable(prefab)) return;
             var root = prefab.GetComponentInParent<VRCAvatarDescriptor>(true)?.transform;
+            Undo.IncrementCurrentGroup();
+            int group = Undo.GetCurrentGroup();
             Undo.DestroyObjectImmediate(prefab);
-            // The locomotion GoGoLoco took the place of goes back into uploads.
-            foreach (var other in OtherLocomotion(root, null, leftOut: true))
-            {
-                if (!other.CompareTag("EditorOnly")) continue;
-                Undo.RecordObject(other, "Remove GoGoLoco");
-                other.tag = "Untagged";
-            }
+            // The locomotion GoGoLoco took the place of goes back into uploads, as it was tagged before.
+            BringBack(root);
+            Undo.SetCurrentGroupName("Remove GoGoLoco");
+            Undo.CollapseUndoOperations(group);
         }
 
         // After the download reloaded Unity's scripts: finish what was asked for.

@@ -208,6 +208,36 @@ namespace Orbiters.MyAvatar.Editor.Tests
                 GoGoLoco.Remove(report.Prefab);
                 Assert.IsNull(GoGoLoco.Inspect(avatar.transform).Prefab);
                 Assert.AreEqual("Untagged", replace.tag, "back in uploads");
+                Assert.IsNull(replace.GetComponent<Orbiters.MyAvatar.MyAvatarLeftOut>(), "no mark left behind");
+                foreach (var t in avatar.GetComponentsInChildren<Transform>(true)) Undo.ClearUndo(t.gameObject);
+            }
+            finally { EditorSceneManager.ClosePreviewScene(scene); }
+        }
+
+        // Removing GoGoLoco gives back only what adding it left out, with the tag it had: a locomotion the person had tagged
+        // EditorOnly themselves stays out of uploads (removal untagged every left-out locomotion).
+        [Test]
+        public void RemovingGoGoLocoLeavesAPersonsOwnEditorOnlyTagAlone()
+        {
+            if (!GoGoLoco.Installed || !Orbiters.Toolkit.Editor.VRChat.VrcFury.Installed) Assert.Ignore("GoGoLoco or VRCFury is not installed.");
+            var scene = EditorSceneManager.NewPreviewScene();
+            try
+            {
+                var avatar = new GameObject("Avatar");
+                UnityEngine.SceneManagement.SceneManager.MoveGameObjectToScene(avatar, scene);
+                avatar.AddComponent<VRCAvatarDescriptor>();
+                var replace = FullController(avatar.transform, "LocomotionReplace", VRCAvatarDescriptor.AnimLayerType.Base);
+                replace.tag = "Player";
+                var mine = FullController(avatar.transform, "My old walk", VRCAvatarDescriptor.AnimLayerType.Sitting);
+                mine.tag = "EditorOnly";
+
+                Undo.IncrementCurrentGroup();
+                Assert.IsNull(GoGoLoco.Apply(avatar.transform));
+                Assert.AreEqual("EditorOnly", replace.tag);
+                GoGoLoco.Remove(GoGoLoco.Inspect(avatar.transform).Prefab);
+
+                Assert.AreEqual("Player", replace.tag, "its own tag back");
+                Assert.AreEqual("EditorOnly", mine.tag, "the person's own choice stays");
                 foreach (var t in avatar.GetComponentsInChildren<Transform>(true)) Undo.ClearUndo(t.gameObject);
             }
             finally { EditorSceneManager.ClosePreviewScene(scene); }
