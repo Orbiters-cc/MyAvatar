@@ -26,6 +26,12 @@ namespace Orbiters.MyAvatar.Editor.FaceTracking
         /// <summary>Another face tracking setup found on the avatar (what it is), or null.</summary>
         public string Existing;
         public GameObject ExistingObject;
+        /// <summary>
+        /// Face tracking set up on the avatar outside <see cref="Ours"/>, with what gave it away (a template's prefab, its
+        /// parameters in the expression parameters or controllers, its layers, its menu); empty when none. Beside
+        /// <see cref="Ours"/>, the avatar has face tracking twice.
+        /// </summary>
+        public ForeignSetup Foreign = new ForeignSetup();
         /// <summary>Whether <see cref="Existing"/> is a legacy OSC setup that can be migrated to native face tracking.</summary>
         public bool ExistingIsLegacy;
         /// <summary>Whether <see cref="Existing"/> is already VRChat native face tracking (Pawlygon or descriptor).</summary>
@@ -86,6 +92,7 @@ namespace Orbiters.MyAvatar.Editor.FaceTracking
             report.Ours = root.GetComponentsInChildren<MyAvatarFaceTracking>(true)
                 .FirstOrDefault(m => m != null && !FaceTrackingNative.IsEditorOnly(m.transform, root));
             report.Existing = ExistingSetup(root, report.Ours, out report.ExistingObject, out report.ExistingIsNative, out report.ExistingIsLegacy);
+            report.Foreign = Foreign(root, report.Ours);
             report.Face = Face(root);
             if (report.Face == null) return report;
             var rawShapes = Shapes(report.Face.sharedMesh).ToList();
@@ -217,6 +224,21 @@ namespace Orbiters.MyAvatar.Editor.FaceTracking
         internal static IEnumerable<string> Shapes(Mesh mesh)
         {
             for (int i = 0; mesh != null && i < mesh.blendShapeCount; i++) yield return mesh.GetBlendShapeName(i);
+        }
+
+        /// <summary>Every sign of a face tracking setup on <paramref name="root"/> that is not <paramref name="ours"/>.</summary>
+        internal static ForeignSetup Foreign(Transform root, MyAvatarFaceTracking ours)
+        {
+            var skip = ours != null ? ours.transform : null;
+            var found = DuplicateSetups.Find(root, DuplicateSetups.FaceTracking, skip);
+            if (root == null) return found;
+            // Pawlygon's components unpacked from its prefab, and native face tracking set on the descriptor by hand.
+            var pawlygon = FaceTrackingNative.FindExternalPawlygon(root, skip);
+            if (pawlygon != null && !DuplicateSetups.FaceTracking.IsPackageAsset(PrefabUtility.GetPrefabAssetPathOfNearestInstanceRoot(pawlygon.gameObject)))
+                found.Add("Pawlygon native face tracking on “" + pawlygon.name + "”", pawlygon.gameObject);
+            if (ours == null && FaceTrackingNative.HasDescriptorNativeSetup(root.GetComponent<VRCAvatarDescriptor>()))
+                found.Add("native face tracking turned on in the avatar descriptor", root.gameObject);
+            return found;
         }
 
         // Native setups (external Pawlygon or direct descriptor enableFaceTracking), Adjerry91's / Pawlygon 1.x templates,

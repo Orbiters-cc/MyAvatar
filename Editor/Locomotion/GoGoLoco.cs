@@ -22,6 +22,12 @@ namespace Orbiters.MyAvatar.Editor.Locomotion
         /// <summary>GoGoLoco set up another way (what it is), or null.</summary>
         public string Existing;
         public GameObject ExistingObject;
+        /// <summary>
+        /// GoGoLoco set up on the avatar other than through <see cref="Prefab"/>, with what gave it away (its layers merged
+        /// into the avatar's controllers, its Go/ parameters, its menu); empty when none. Beside <see cref="Prefab"/>, the
+        /// avatar has GoGoLoco twice.
+        /// </summary>
+        public ForeignSetup Foreign = new ForeignSetup();
 
         public bool SetUp => Prefab != null || Existing != null;
     }
@@ -68,6 +74,7 @@ namespace Orbiters.MyAvatar.Editor.Locomotion
             var report = new GoGoLocoReport();
             if (root == null) return report;
             report.Prefab = PackageUse.Prefab(root, IsGoGoLocoAsset);
+            report.Foreign = DuplicateSetups.Find(root, DuplicateSetups.GoGoLoco, report.Prefab != null ? report.Prefab.transform : null);
             if (report.Prefab != null) { report.Variant = VariantOf(report.Prefab); return report; }
             var component = PackageUse.Component(root, IsGoGoLocoAsset);
             if (component != null) { report.ExistingObject = component.gameObject; report.Existing = "GoGoLoco on “" + component.name + "”"; return report; }

@@ -43,6 +43,18 @@ namespace Orbiters.MyAvatar.Editor
             return null;
         }
 
+        /// <summary>Every VRCFury or Modular Avatar component below <paramref name="root"/> referring to an object <paramref name="matches"/> accepts.</summary>
+        internal static IEnumerable<MonoBehaviour> Components(Transform root, Func<UnityEngine.Object, bool> matches, Transform skip = null)
+        {
+            foreach (var component in root.GetComponentsInChildren<MonoBehaviour>(true))
+            {
+                if (component == null || (skip != null && component.transform.IsChildOf(skip))) continue;
+                string space = component.GetType().Namespace ?? "";
+                if (!space.StartsWith("VF.", StringComparison.Ordinal) && !space.StartsWith("nadena.dev", StringComparison.Ordinal)) continue;
+                if (ReferencesOf(component).Any(reference => reference != null && matches(reference))) yield return component;
+            }
+        }
+
         // Every object a component's serialized fields point at (strings and arrays of plain values are skipped).
         private static UnityEngine.Object[] ReferencesOf(MonoBehaviour component)
         {

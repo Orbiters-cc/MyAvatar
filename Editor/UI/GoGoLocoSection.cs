@@ -38,18 +38,25 @@ namespace Orbiters.MyAvatar.Editor
         }
 
         private bool attached;
-        private System.IDisposable changes;
+        private System.IDisposable changes, edits;
+        // What the other setups were last read from (DuplicateSetups.Key): a component or asset edit looks again only when it moved.
+        private long setupsKey;
 
         private void Subscribe()
         {
             Unsubscribe();
             changes = AvatarChanges.Watch(avatar, AvatarFacets.Hierarchy | AvatarFacets.Undo, _ => { pending?.Pause(); Refresh(); });
+            edits = AvatarChanges.Watch(avatar, AvatarFacets.Components | AvatarFacets.Imports, _ =>
+            {
+                var current = avatar ? TextureOptimization.AvatarRoot(avatar) : null;
+                if (DuplicateSetups.Key(current != null ? current.transform : null) != setupsKey) { pending?.Pause(); Refresh(); }
+            });
             PackageSetup.Finished += SetupFinished;
         }
 
         private void Unsubscribe()
         {
-            changes?.Dispose(); changes = null; PackageSetup.Finished -= SetupFinished;
+            changes?.Dispose(); changes = null; edits?.Dispose(); edits = null; PackageSetup.Finished -= SetupFinished;
         }
 
         private void SetupFinished(int id) { if (avatar && id == avatar.GetInstanceID()) Schedule(); }
@@ -67,9 +74,11 @@ namespace Orbiters.MyAvatar.Editor
             if (finished != null) SetNote(finished, !finished.StartsWith("GoGoLoco is on", System.StringComparison.Ordinal));
             root = avatar ? TextureOptimization.AvatarRoot(avatar) : null;
             bool fits = root != null && GoGoLoco.Fits(root.transform);
+            setupsKey = DuplicateSetups.Key(root != null ? root.transform : null);
             report = GoGoLoco.Inspect(fits ? root.transform : null);
-            string state = !fits ? "" : report.Prefab != null ? "ours:" + report.Prefab.GetInstanceID() + ":" + GoGoLoco.Version
-                : report.Existing != null ? "other:" + report.Existing : "ready:" + GoGoLoco.Installed + ":" + GoGoLoco.UsesModularAvatar + ":" + GoGoLoco.Downloads.Waiting(avatar);
+            string state = !fits ? "" : (report.Prefab != null ? "ours:" + report.Prefab.GetInstanceID() + ":" + GoGoLoco.Version
+                : report.Existing != null ? "other:" + report.Existing : "ready:" + GoGoLoco.Installed + ":" + GoGoLoco.UsesModularAvatar + ":" + GoGoLoco.Downloads.Waiting(avatar)) +
+                ":" + string.Join("|", report.Foreign.Signals);
             style.display = state.Length == 0 ? DisplayStyle.None : DisplayStyle.Flex;
             if (state == shown) return;
             shown = state;
@@ -96,16 +105,24 @@ namespace Orbiters.MyAvatar.Editor
         {
             string with = GoGoLoco.UsesModularAvatar ? "Modular Avatar" : "VRCFury";
             bool waiting = GoGoLoco.Downloads.Waiting(avatar);
-            var frame = Hero("READY FOR GOGOLOCO", null, "GoGoLoco",
+            var foreign = report.Foreign;
+            var frame = Hero(foreign.Found ? "GOGOLOCO SEEMS ALREADY SET UP" : "READY FOR GOGOLOCO", foreign.Found ? "warning" : null, "GoGoLoco",
                 "Franada’s locomotion system: sit, lie down and pose anywhere, stay in place, and more from the Action Menu in VRChat. It goes on with " + with +
                 ", as GoGoLoco All; once it is on, you can switch to another version." +
                 (waiting ? " It goes on as soon as Unity has imported what was downloaded."
                     : GoGoLoco.Installed ? "" : " What it downloads first (Creator Companion) is shown before anything changes."));
             Button add = null;
-            add = MyAvatarEditor.PressButton(waiting ? "Downloading…" : "Add", Press);
-            add.AddToClassList("ft-primary");
-            add.tooltip = "Add GoGoLoco to this avatar (one Undo step).";
+            add = MyAvatarEditor.PressButton(waiting ? "Downloading…" : foreign.Found ? "Add anyway" : "Add", Press);
+            add.AddToClassList(foreign.Found ? "ft-ghost" : "ft-primary");
+            add.tooltip = foreign.Found
+                ? "Add GoGoLoco from My Avatar beside the setup already on this avatar (one Undo step). Only if you know the other one is not GoGoLoco or you will remove it."
+                : "Add GoGoLoco to this avatar (one Undo step).";
             add.SetEnabled(!waiting);
+            if (foreign.Found)
+            {
+                ToolHero.DuplicateWarning(frame.Actions, DuplicateSetups.GoGoLoco, foreign, installed: false);
+                SelectOther(frame.Actions, foreign.Object);
+            }
             frame.Actions.Add(add);
 
             void Press()
@@ -143,8 +160,14 @@ namespace Orbiters.MyAvatar.Editor
         {
             var prefab = report.Prefab;
             string version = GoGoLoco.Version;
-            var frame = Hero("GOGOLOCO ON", null, report.Variant != null ? "GoGoLoco " + report.Variant.Name : "GoGoLoco",
+            var foreign = report.Foreign;
+            var frame = Hero(foreign.Found ? "GOGOLOCO SET UP TWICE" : "GOGOLOCO ON", foreign.Found ? "warning" : null, report.Variant != null ? "GoGoLoco " + report.Variant.Name : "GoGoLoco",
                 "“" + prefab.name + "” is on this avatar: its menu is in the Action Menu in VRChat.", version != null ? "v" + version : null);
+            if (foreign.Found)
+            {
+                ToolHero.DuplicateWarning(frame.Actions, DuplicateSetups.GoGoLoco, foreign, installed: true);
+                SelectOther(frame.Actions, foreign.Object);
+            }
             ShowVariants(frame.Frame, prefab);
             var select = MyAvatarEditor.Button("Select", () => { Selection.activeGameObject = prefab; EditorGUIUtility.PingObject(prefab); });
             select.AddToClassList("avatar-link");
@@ -221,9 +244,19 @@ namespace Orbiters.MyAvatar.Editor
             });
         }
 
+        // Selects the object carrying the other setup, when one does (not the avatar's own controllers).
+        private void SelectOther(VisualElement actions, GameObject other)
+        {
+            if (other == null || (root != null && other == root)) return;
+            var select = MyAvatarEditor.Button("Select the other", () => { Selection.activeGameObject = other; EditorGUIUtility.PingObject(other); });
+            select.AddToClassList("ft-ghost");
+            select.tooltip = "Select “" + other.name + "”, the other GoGoLoco setup on this avatar.";
+            actions.Add(select);
+        }
+
         private void ShowOther()
         {
-            var frame = Hero("GOGOLOCO", "muted", "Already set up", "GoGoLoco is already set up: " + report.Existing + ".");
+            var frame = Hero("GOGOLOCO", "muted", "Already set up", "GoGoLoco is already set up: " + (report.Foreign.Found ? report.Foreign.Summary : report.Existing) + ".");
             if (report.ExistingObject == null) return;
             var target = report.ExistingObject;
             var select = MyAvatarEditor.Button("Select", () => { Selection.activeGameObject = target; EditorGUIUtility.PingObject(target); });

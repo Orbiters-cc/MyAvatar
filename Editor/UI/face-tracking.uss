@@ -189,6 +189,9 @@
 
 .ft-banner { margin-top: 10px; padding: 9px 11px; border-radius: 12px; background-color: rgba(255, 176, 32, 0.10); border-width: 1px; border-color: rgba(255, 176, 32, 0.25); }
 .ft-banner__text { margin: 0; padding: 0; font-size: 11px; color: #ffcf73; white-space: normal; }
+/* The tool set up twice on the avatar (My Avatar's and another): the same banner, warmer and bolder. */
+.ft-banner--strong { background-color: rgba(255, 120, 64, 0.14); border-color: rgba(255, 120, 64, 0.45); }
+.ft-banner--strong .ft-banner__text { color: #ffb38f; -unity-font-style: bold; }
 
 .ft-migrate { margin-bottom: 10px; padding: 14px; border-radius: 16px; background-color: #23252b; border-width: 1px; border-color: rgba(255, 176, 32, 0.28); }
 .ft-migrate__title { margin: 0; padding: 0; font-size: 13px; color: #ffffff; -unity-font-style: bold; }

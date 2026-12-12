@@ -58,7 +58,8 @@ namespace Orbiters.MyAvatar.Editor
 
             var (frame, actions) = faceIssue != null
                 ? Hero("CHECK THE FACE", "warning", "VRChat native face tracking", faceIssue, version != null ? "Pawlygon v" + version : null)
-                : Hero("NATIVE FACE TRACKING ON", null, "VRChat native face tracking", coverage, version != null ? "Pawlygon v" + version : null);
+                : Hero(report.Foreign.Found ? "FACE TRACKING SET UP TWICE" : "NATIVE FACE TRACKING ON", report.Foreign.Found ? "warning" : null, "VRChat native face tracking", coverage, version != null ? "Pawlygon v" + version : null);
+            WarnTwice(actions);
 
             // Parts chips + synced bits pill.
             if (faceIssue == null && report.Standard != null) ShowParts(actions);

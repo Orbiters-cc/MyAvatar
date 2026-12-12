@@ -30,6 +30,20 @@ namespace Orbiters.MyAvatar.Editor
             Actions = new VisualElement(); Actions.AddToClassList("ft-hero__actions"); texts.Add(Actions);
         }
 
+        /// <summary>
+        /// The warning that the tool seems to be set up already on the avatar, another way (<see cref="DuplicateSetups"/>),
+        /// above the frame's actions: amber and calm before it is added, stronger once My Avatar's is on too.
+        /// </summary>
+        internal static VisualElement DuplicateWarning(VisualElement actions, SetupFamily family, ForeignSetup foreign, bool installed)
+        {
+            var banner = new VisualElement(); banner.AddToClassList("ft-banner"); banner.AddToClassList("ft-banner--duplicate");
+            banner.EnableInClassList("ft-banner--strong", installed);
+            var text = new Label(DuplicateSetups.Warning(family, foreign, installed)); text.AddToClassList("ft-banner__text"); banner.Add(text);
+            banner.tooltip = "Found: " + string.Join("; ", foreign.Signals) + ".";
+            actions.parent.Insert(actions.parent.IndexOf(actions), banner);
+            return banner;
+        }
+
         /// <summary>Gives <paramref name="section"/> the frame's styles.</summary>
         internal static void Style(VisualElement section)
         {

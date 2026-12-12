@@ -70,19 +70,26 @@ namespace Orbiters.MyAvatar.Editor
         }
 
         private bool detached;
-        private System.IDisposable changes;
+        private System.IDisposable changes, edits;
+        // What the other setups were last read from (DuplicateSetups.Key): a component or asset edit looks again only when it moved.
+        private long setupsKey;
 
         private void Subscribe()
         {
             Unsubscribe();
             changes = AvatarChanges.Watch(avatar, AvatarFacets.Hierarchy | AvatarFacets.Undo, _ => { pending?.Pause(); Refresh(); });
+            edits = AvatarChanges.Watch(avatar, AvatarFacets.Components | AvatarFacets.Imports, _ =>
+            {
+                var current = avatar ? TextureOptimization.AvatarRoot(avatar) : null;
+                if (DuplicateSetups.Key(current != null ? current.transform : null) != setupsKey) { pending?.Pause(); Refresh(); }
+            });
             PackageSetup.Finished += SetupFinished;
             FaceTrackingTest.Changed += TestChanged; FaceTrackingTest.Rendered += Repaint;
         }
 
         private void Unsubscribe()
         {
-            changes?.Dispose(); changes = null; PackageSetup.Finished -= SetupFinished;
+            changes?.Dispose(); changes = null; edits?.Dispose(); edits = null; PackageSetup.Finished -= SetupFinished;
             FaceTrackingTest.Changed -= TestChanged; FaceTrackingTest.Rendered -= Repaint;
         }
 
@@ -103,15 +110,17 @@ namespace Orbiters.MyAvatar.Editor
             string finished = FaceTrackingSetup.DownloadsNative.TakeNote(avatar) ?? FaceTrackingSetup.Downloads.TakeNote(avatar);
             if (finished != null) SetNote(finished, !(finished.StartsWith("Face tracking is on", System.StringComparison.Ordinal) || finished.StartsWith("Native face tracking is on", System.StringComparison.Ordinal)));
             root = avatar ? TextureOptimization.AvatarRoot(avatar) : null;
+            setupsKey = DuplicateSetups.Key(root != null ? root.transform : null);
             report = FaceTrackingDetection.Inspect(root != null ? root.transform : null);
             CheckFace();
             string parts = ":" + report.Eyes.Found + "/" + report.Mouth.Found + ":" + report.NativeMappedKeys;
             bool waitingNative = FaceTrackingSetup.DownloadsNative.Waiting(avatar);
             bool waitingLegacy = FaceTrackingSetup.Downloads.Waiting(avatar);
-            string state = report.IsNative ? "native:" + report.Ours.GetInstanceID() + ":" + report.Found + parts + ":" + FaceTrackingNative.SyncedBits(report.Ours, root != null ? root.transform : null) + ":" + faceIssue
-                : report.IsLegacy ? "ours:" + report.Ours.GetInstanceID() + ":" + report.Found + parts + ":" + report.Standard?.Id + ":" + faceIssue + ":" + waitingNative
+            string twice = report.Ours != null ? ":" + string.Join("|", report.Foreign.Signals) : "";
+            string state = report.IsNative ? "native:" + twice + report.Ours.GetInstanceID() + ":" + report.Found + parts + ":" + FaceTrackingNative.SyncedBits(report.Ours, root != null ? root.transform : null) + ":" + faceIssue
+                : report.IsLegacy ? "ours:" + twice + report.Ours.GetInstanceID() + ":" + report.Found + parts + ":" + report.Standard?.Id + ":" + faceIssue + ":" + waitingNative
                 : report.Existing != null ? "other:" + report.Existing + ":" + report.ExistingIsLegacy + ":" + waitingNative
-                : (report.NativeReady || report.Ready) ? "ready:" + report.Standard.Id + ":" + report.Found + parts + ":" + report.LegacyExtraBits + ":" + report.CurrentSyncedBits + ":" + FaceTrackingNative.SdkSupported + ":" + FaceTrackingNative.PawlygonInstalled + ":" + FaceTrackingDetection.TemplatesInstalled + ":" + waitingNative + ":" + waitingLegacy : "";
+                : (report.NativeReady || report.Ready) ? "ready:" + string.Join("|", report.Foreign.Signals) + ":" + report.Standard.Id + ":" + report.Found + parts + ":" + report.LegacyExtraBits + ":" + report.CurrentSyncedBits + ":" + FaceTrackingNative.SdkSupported + ":" + FaceTrackingNative.PawlygonInstalled + ":" + FaceTrackingDetection.TemplatesInstalled + ":" + waitingNative + ":" + waitingLegacy : "";
             style.display = state.Length == 0 ? DisplayStyle.None : DisplayStyle.Flex;
             if (state != shown)
             {
@@ -182,7 +191,8 @@ namespace Orbiters.MyAvatar.Editor
                     : waitingLegacy ? " Legacy face tracking goes on as soon as Unity finishes importing."
                     : sdkOk && !FaceTrackingNative.PawlygonInstalled ? " Pawlygon VRC Facetracking is downloaded first (plan shown before anything changes)." : "");
 
-            var (frame, actions) = Hero((both || !report.Ready) ? "READY FOR NATIVE FACE TRACKING" : "READY FOR NATIVE " + Tracking(ready).ToUpperInvariant(), null,
+            var foreign = report.Foreign;
+            var (frame, actions) = Hero(foreign.Found ? "FACE TRACKING SEEMS ALREADY SET UP" : (both || !report.Ready) ? "READY FOR NATIVE FACE TRACKING" : "READY FOR NATIVE " + Tracking(ready).ToUpperInvariant(), foreign.Found ? "warning" : null,
                 (both || !report.Ready) ? "Native face tracking available" : char.ToUpperInvariant(Tracking(ready)[0]) + Tracking(ready).Substring(1) + " available",
                 subtitle, sdkOk ? "0 synced bits" : "Needs SDK " + FaceTrackingNative.RequiredSdkVersion + "+");
             ShowParts(actions);
@@ -195,17 +205,25 @@ namespace Orbiters.MyAvatar.Editor
                 actions.parent.Insert(actions.parent.IndexOf(actions), banner);
             }
 
+            if (foreign.Found)
+            {
+                ToolHero.DuplicateWarning(actions, DuplicateSetups.FaceTracking, foreign, installed: false);
+                SelectOther(actions, foreign.Object);
+            }
+
             Button addNative = null;
             string primaryLabel = waitingNative ? "Downloading…"
                 : !sdkOk ? "Update SDK & add native"
+                : foreign.Found ? "Add native anyway"
                 : "Add native face tracking";
             addNative = MyAvatarEditor.PressButton(primaryLabel, () =>
             {
                 addNative.SetEnabled(false);
                 StartNativeInstallFlow(() => addNative.SetEnabled(!FaceTrackingSetup.DownloadsNative.Waiting(avatar)));
             });
-            addNative.AddToClassList("ft-primary");
-            addNative.tooltip = sdkOk
+            addNative.AddToClassList(foreign.Found ? "ft-ghost" : "ft-primary");
+            addNative.tooltip = foreign.Found ? "Add VRChat native face tracking beside the setup already on this avatar (one Undo step). Only if you know the other one is not face tracking or you will remove it."
+                : sdkOk
                 ? "Add VRChat native face tracking via Pawlygon (0 synced parameter bits, one Undo step)."
                 : "Show the Creator Companion update plan for VRChat SDK " + FaceTrackingNative.RequiredSdkVersion + "+ and Pawlygon VRC Facetracking.";
             addNative.SetEnabled(report.NativeReady && !waitingNative && !waitingLegacy);
@@ -374,8 +392,9 @@ namespace Orbiters.MyAvatar.Editor
             string version = FaceTrackingDetection.TemplatesVersion;
             var (frame, actions) = faceIssue != null
                 ? Hero("CHECK THE FACE", "warning", "Adjerry91’s face tracking template", faceIssue, version != null ? "v" + version : null)
-                : Hero("FACE TRACKING ON", null, "Adjerry91’s face tracking template", coverage + " Run VRCFaceTracking on your PC with VRChat to use it.",
+                : Hero(report.Foreign.Found ? "FACE TRACKING SET UP TWICE" : "FACE TRACKING ON", report.Foreign.Found ? "warning" : null, "Adjerry91’s face tracking template", coverage + " Run VRCFaceTracking on your PC with VRChat to use it.",
                     version != null ? "v" + version : null);
+            WarnTwice(actions);
             if (faceIssue == null && report.Standard != null) ShowParts(actions);
             if (faceIssue != null && faceFound != null)
             {
@@ -441,6 +460,24 @@ namespace Orbiters.MyAvatar.Editor
             string target = FaceTrackingSetup.BodyTarget(marker.gameObject);
             if (target != null && target != path)
                 faceIssue = "“" + faceFound.name + "” moved or was renamed since face tracking was set up: the template still points at “" + target + "”. Uploads follow the face; point the template at it to keep them in step.";
+        }
+
+        // My Avatar's face tracking is on and another setup too: the strong warning, and a way to the other one.
+        private void WarnTwice(VisualElement actions)
+        {
+            if (!report.Foreign.Found) return;
+            ToolHero.DuplicateWarning(actions, DuplicateSetups.FaceTracking, report.Foreign, installed: true);
+            SelectOther(actions, report.Foreign.Object);
+        }
+
+        // Selects the object carrying the other setup, when one does (not the avatar's own controllers).
+        private void SelectOther(VisualElement actions, GameObject other)
+        {
+            if (other == null || (root != null && other == root)) return;
+            var select = MyAvatarEditor.Button("Select the other", () => { Selection.activeGameObject = other; EditorGUIUtility.PingObject(other); });
+            select.AddToClassList("ft-ghost");
+            select.tooltip = "Select “" + other.name + "”, the other face tracking setup on this avatar.";
+            actions.Add(select);
         }
 
         private void ShowOther()
