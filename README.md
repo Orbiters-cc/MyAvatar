@@ -1,5 +1,15 @@
 # My Avatar
 
+## 0.11.3 — 2026-12-12
+
+- **GoGoLoco on avatars that bring their own locomotion** through VRCFury, such as Rexouium 1.7: My Avatar now sees it,
+  and **Add in its place** puts GoGoLoco on while the other locomotion stays in the scene, left out of uploads. Uploads
+  no longer stop with "multiple locomotion implementations". Removing GoGoLoco brings the other locomotion back as it
+  was. When both are already on, the frame offers to leave the other one out of uploads.
+- The upload size estimate no longer prints Unity errors for textures whose size their compressed format can't hold.
+- When a menu can't be saved, the error report now says which step failed, never the menu's contents.
+- No more warnings about an obsolete VRChat SDK call on recent SDKs.
+
 ## 0.11.2 — 2026-12-12
 
 - GoGoLoco and Face tracking now notice when the avatar already has them set up another way: merged into the creator's own controllers, from a creator's prefab, or through Modular Avatar or VRCFury parts. The frame shows a warning naming what was found, with a button to select it, before anything is added twice.
