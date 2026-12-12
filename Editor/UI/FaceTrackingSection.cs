@@ -394,8 +394,8 @@ namespace Orbiters.MyAvatar.Editor
                 ? Hero("CHECK THE FACE", "warning", "Adjerry91’s face tracking template", faceIssue, version != null ? "v" + version : null)
                 : Hero(report.Foreign.Found ? "FACE TRACKING SET UP TWICE" : "FACE TRACKING ON", report.Foreign.Found ? "warning" : null, "Adjerry91’s face tracking template", coverage + " Run VRCFaceTracking on your PC with VRChat to use it.",
                     version != null ? "v" + version : null);
-            WarnTwice(actions);
             if (faceIssue == null && report.Standard != null) ShowParts(actions);
+            WarnTwice(actions);
             if (faceIssue != null && faceFound != null)
             {
                 var repoint = MyAvatarEditor.Button("Point at “" + faceFound.name + "”", null);
