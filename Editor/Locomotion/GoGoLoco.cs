@@ -28,6 +28,11 @@ namespace Orbiters.MyAvatar.Editor.Locomotion
         /// avatar has GoGoLoco twice.
         /// </summary>
         public ForeignSetup Foreign = new ForeignSetup();
+        /// <summary>
+        /// Another locomotion VRCFury builds in place of the avatar's own (<see cref="GoGoLoco.OtherLocomotion"/>): Rexouium
+        /// 1.7's “LocomotionReplace”. VRCFury builds only one, so beside GoGoLoco the upload stops. Empty when none.
+        /// </summary>
+        public List<GameObject> OtherLocomotion = new List<GameObject>();
 
         public bool SetUp => Prefab != null || Existing != null;
     }
@@ -75,6 +80,7 @@ namespace Orbiters.MyAvatar.Editor.Locomotion
             if (root == null) return report;
             report.Prefab = PackageUse.Prefab(root, IsGoGoLocoAsset);
             report.Foreign = DuplicateSetups.Find(root, DuplicateSetups.GoGoLoco, report.Prefab != null ? report.Prefab.transform : null);
+            report.OtherLocomotion = OtherLocomotion(root, report.Prefab != null ? report.Prefab.transform : null);
             if (report.Prefab != null) { report.Variant = VariantOf(report.Prefab); return report; }
             var component = PackageUse.Component(root, IsGoGoLocoAsset);
             if (component != null) { report.ExistingObject = component.gameObject; report.Existing = "GoGoLoco on “" + component.name + "”"; return report; }
@@ -84,6 +90,81 @@ namespace Orbiters.MyAvatar.Editor.Locomotion
                     .Any(layer => !layer.isDefault && layer.animatorController != null && IsGoGoLocoAsset(AssetDatabase.GetAssetPath(layer.animatorController))))
             { report.ExistingObject = root.gameObject; report.Existing = "GoGoLoco's controllers in the avatar descriptor's playable layers"; }
             return report;
+        }
+
+        // The playable layers VRCFury lets one Full Controller replace ("multiple locomotion implementations" otherwise).
+        private static readonly VRCAvatarDescriptor.AnimLayerType[] LocomotionLayers =
+        {
+            VRCAvatarDescriptor.AnimLayerType.Base, VRCAvatarDescriptor.AnimLayerType.Sitting, VRCAvatarDescriptor.AnimLayerType.TPose,
+            VRCAvatarDescriptor.AnimLayerType.IKPose
+        };
+
+        /// <summary>
+        /// Another locomotion on the avatar of <paramref name="root"/> that VRCFury builds in place of the avatar's own: a VRCFury
+        /// Full Controller replacing a locomotion layer (Base, Sitting, T-Pose, IK Pose) with a controller that is not
+        /// GoGoLoco's, outside <paramref name="ours"/>. Rexouium 1.7 ships one, “LocomotionReplace” (its own walking and AFK
+        /// animations): it has no Go/ parameter, so <see cref="DuplicateSetups"/> does not see it, and VRCFury stops every
+        /// upload with GoGoLoco beside it ("multiple locomotion implementations"). Objects tagged EditorOnly are left out of
+        /// uploads: listed only when <paramref name="leftOut"/>.
+        /// </summary>
+        internal static List<GameObject> OtherLocomotion(Transform root, Transform ours, bool leftOut = false)
+        {
+            var found = new List<GameObject>();
+            if (root == null || VrcFury.Component == null) return found;
+            foreach (var (component, feature, kind) in VrcFury.Features(root.gameObject))
+            {
+                if (kind != "FullController" || found.Contains(component.gameObject)) continue;
+                if (ours != null && component.transform.IsChildOf(ours)) continue;
+                if (EditorOnly(component.transform, root) != leftOut) continue;
+                // A Full Controller set to add to the locomotion rather than replace it builds beside GoGoLoco.
+                if (VrcFury.Field(feature, "overwriteLocomotion") is bool overwrite && !overwrite) continue;
+                bool locomotion = false, gogoLoco = false;
+                foreach (var entry in VrcFury.Field(feature, "controllers") as IEnumerable ?? Array.Empty<object>())
+                {
+                    var controller = VrcFury.ObjectReference(VrcFury.Field(entry, "controller"));
+                    if (controller == null) continue;
+                    if (IsGoGoLocoAsset(AssetDatabase.GetAssetPath(controller))) gogoLoco = true;
+                    var type = VrcFury.Field(entry, "type");
+                    if (type != null && LocomotionLayers.Contains((VRCAvatarDescriptor.AnimLayerType)Convert.ToInt32(type))) locomotion = true;
+                }
+                if (locomotion && !gogoLoco) found.Add(component.gameObject);
+            }
+            return found;
+        }
+
+        private static bool EditorOnly(Transform transform, Transform root)
+        {
+            for (var t = transform; t != null; t = t.parent)
+            {
+                if (t.CompareTag("EditorOnly")) return true;
+                if (t == root) break;
+            }
+            return false;
+        }
+
+        /// <summary>Leaves <paramref name="others"/> out of uploads (tagged EditorOnly, recorded in the current Undo step): GoGoLoco takes their place.</summary>
+        internal static void LeaveOut(IEnumerable<GameObject> others)
+        {
+            foreach (var other in others ?? Enumerable.Empty<GameObject>())
+            {
+                if (other == null) continue;
+                Undo.RecordObject(other, "Add GoGoLoco");
+                other.tag = "EditorOnly";
+            }
+        }
+
+        /// <summary>What the frame says of <see cref="OtherLocomotion"/>: before GoGoLoco goes on, or once it is on beside it (<paramref name="installed"/>).</summary>
+        internal static string OtherLocomotionWarning(IReadOnlyList<GameObject> others, bool installed)
+        {
+            string names = string.Join(" and ", others.Select(o => "“" + o.name + "”"));
+            string has = others.Count == 1 ? " has" : " have";
+            return installed
+                ? names + (others.Count == 1 ? " replaces" : " replace") + " this avatar's locomotion too, through VRCFury, and VRCFury builds only one: " +
+                  "every upload stops while both are on. Leave " + (others.Count == 1 ? "it" : "them") + " out of uploads to keep GoGoLoco, or remove GoGoLoco."
+                : names + has + " this avatar's own locomotion (its walking, sitting and AFK animations, through VRCFury), and VRCFury builds only " +
+                  "one: with GoGoLoco beside " + (others.Count == 1 ? "it" : "them") + ", every upload would stop. Adding GoGoLoco puts it in " +
+                  (others.Count == 1 ? "its" : "their") + " place: " + names + (others.Count == 1 ? " stays" : " stay") + " in the scene but " +
+                  (others.Count == 1 ? "is" : "are") + " left out of uploads (tagged EditorOnly), and removing GoGoLoco brings " + (others.Count == 1 ? "it" : "them") + " back.";
         }
 
         /// <summary>One of GoGoLoco's files: in its package, or from its older unitypackage (Assets/GoGo).</summary>
@@ -119,8 +200,11 @@ namespace Orbiters.MyAvatar.Editor.Locomotion
             string path = UsesModularAvatar ? ModularAvatarPrefab : VrcFuryPrefab;
             var prefab = AssetDatabase.LoadAssetAtPath<GameObject>(path);
             if (prefab == null) return "The installed GoGoLoco has no “" + Path.GetFileNameWithoutExtension(path) + "”: update GoGoLoco in the Creator Companion.";
+            var others = OtherLocomotion(root, null);
             var instance = (GameObject)PrefabUtility.InstantiatePrefab(prefab, root);
             Undo.RegisterCreatedObjectUndo(instance, "Add GoGoLoco");
+            // In the same Undo step: the avatar's other locomotion makes way (VRCFury would stop every upload with both).
+            LeaveOut(others);
             return null;
         }
 
@@ -190,7 +274,16 @@ namespace Orbiters.MyAvatar.Editor.Locomotion
         /// <summary>Takes GoGoLoco's prefab off the avatar (one Undo step). The package stays installed.</summary>
         internal static void Remove(GameObject prefab)
         {
-            if (Removable(prefab)) Undo.DestroyObjectImmediate(prefab);
+            if (!Removable(prefab)) return;
+            var root = prefab.GetComponentInParent<VRCAvatarDescriptor>(true)?.transform;
+            Undo.DestroyObjectImmediate(prefab);
+            // The locomotion GoGoLoco took the place of goes back into uploads.
+            foreach (var other in OtherLocomotion(root, null, leftOut: true))
+            {
+                if (!other.CompareTag("EditorOnly")) continue;
+                Undo.RecordObject(other, "Remove GoGoLoco");
+                other.tag = "Untagged";
+            }
         }
 
         // After the download reloaded Unity's scripts: finish what was asked for.
@@ -234,7 +327,7 @@ namespace Orbiters.MyAvatar.Editor.Locomotion
             var own = new HashSet<string>((descriptor != null && descriptor.expressionParameters != null && descriptor.expressionParameters.parameters != null
                 ? descriptor.expressionParameters.parameters : Array.Empty<VRCExpressionParameters.Parameter>()).Where(p => p != null && p.networkSynced).Select(p => p.name));
             return Parameters.parameters.Where(p => p != null && p.networkSynced && !string.IsNullOrEmpty(p.name) && !own.Contains(p.name))
-                .GroupBy(p => p.name).Sum(g => VRCExpressionParameters.TypeCost(g.First().valueType));
+                .GroupBy(p => p.name).Sum(g => ParameterBits.Of(g.First().valueType));
         }
 
         // GoGoLoco's prefabs name their version and how they go on: "GogoLoco Beyond (VRCFury).prefab".

@@ -34,12 +34,16 @@ namespace Orbiters.MyAvatar.Editor
         /// The warning that the tool seems to be set up already on the avatar, another way (<see cref="DuplicateSetups"/>),
         /// above the frame's actions: amber and calm before it is added, stronger once My Avatar's is on too.
         /// </summary>
-        internal static VisualElement DuplicateWarning(VisualElement actions, SetupFamily family, ForeignSetup foreign, bool installed)
+        internal static VisualElement DuplicateWarning(VisualElement actions, SetupFamily family, ForeignSetup foreign, bool installed) =>
+            Warning(actions, DuplicateSetups.Warning(family, foreign, installed), installed, "Found: " + string.Join("; ", foreign.Signals) + ".");
+
+        /// <summary>A warning above the frame's actions, in the same banner: amber and calm, stronger when <paramref name="strong"/>.</summary>
+        internal static VisualElement Warning(VisualElement actions, string message, bool strong, string tooltip = null)
         {
             var banner = new VisualElement(); banner.AddToClassList("ft-banner"); banner.AddToClassList("ft-banner--duplicate");
-            banner.EnableInClassList("ft-banner--strong", installed);
-            var text = new Label(DuplicateSetups.Warning(family, foreign, installed)); text.AddToClassList("ft-banner__text"); banner.Add(text);
-            banner.tooltip = "Found: " + string.Join("; ", foreign.Signals) + ".";
+            banner.EnableInClassList("ft-banner--strong", strong);
+            var text = new Label(message); text.AddToClassList("ft-banner__text"); banner.Add(text);
+            if (!string.IsNullOrEmpty(tooltip)) banner.tooltip = tooltip;
             actions.parent.Insert(actions.parent.IndexOf(actions), banner);
             return banner;
         }

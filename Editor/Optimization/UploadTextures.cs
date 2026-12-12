@@ -214,6 +214,8 @@ namespace Orbiters.MyAvatar.Editor.Optimization
         /// </summary>
         internal static byte[] Data(TextureOptimization.TexturePlan change, bool cache = true)
         {
+            // As for Copy: a size the format can't have never reaches Unity's compressor (it logs an error of its own).
+            if (!Creatable(change)) return null;
             string file = CacheFile(change);
             var data = Read(file);
             if (data != null) return data;

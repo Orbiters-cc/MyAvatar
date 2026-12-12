@@ -40,6 +40,11 @@ namespace Orbiters.MyAvatar.Editor.Expressions
         {
             public bool Saved;
             public string Message;
+            /// <summary>
+            /// Why a save failed, in fixed words only (each way of saving tried, what stopped it, whether VRCFury is installed):
+            /// for diagnostics, which never get the menu's own words that <see cref="Message"/> holds.
+            /// </summary>
+            public string Cause;
             public int Assets, Components, Features;
             /// <summary>Menu and parameters copies, and new menus, made by this save: deleted again when it fails.</summary>
             public readonly List<string> Created = new List<string>();
@@ -52,7 +57,29 @@ namespace Orbiters.MyAvatar.Editor.Expressions
             public IReadOnlyDictionary<VRCExpressionsMenu.Control, string> Pins;
         }
 
-        private sealed class Failure : Exception { public Failure(string message) : base(message) { } }
+        private sealed class Failure : Exception
+        {
+            /// <summary>The method of this file that gave up (its name only: never the menu's words).</summary>
+            public readonly string Where;
+
+            public Failure(string message) : base(message) => Where = Thrower();
+
+            private static string Thrower()
+            {
+                var method = new System.Diagnostics.StackTrace(2, false).GetFrame(0)?.GetMethod();
+                if (method == null) return "unknown";
+                // A local function's compiled name: <Outer>g__Inner|1_0 reads Outer.Inner.
+                string name = method.Name;
+                var local = System.Text.RegularExpressions.Regex.Match(name, @"^<(\w+)>g__(\w+)\|");
+                if (local.Success) name = local.Groups[1].Value + "." + local.Groups[2].Value;
+                else if (name.StartsWith("<", StringComparison.Ordinal)) name = System.Text.RegularExpressions.Regex.Replace(name, @"[^\w]+", "_").Trim('_');
+                return name;
+            }
+        }
+
+        // A failed way of saving in fixed words, for Outcome.Cause.
+        private static string CauseOf(Exception ex) =>
+            ex is Failure failure ? "stopped in " + failure.Where : ex.GetType().Name + " in " + (ex.TargetSite?.Name ?? "unknown");
 
         /// <summary>The My Avatar component holding what the avatar's upload leaves out of the menu (the editor, the card and the upload read the same one).</summary>
         public static MyAvatar SettingsOf(GameObject root) => root != null ? root.GetComponentInChildren<MyAvatar>(true) : null;
@@ -104,7 +131,7 @@ namespace Orbiters.MyAvatar.Editor.Expressions
         /// <param name="removals">What the upload leaves out once saved (<see cref="Removals.Of"/> of the editor's draft); null keeps it.</param>
         public static Outcome Save(GameObject root, IReadOnlyList<MenuEdit> edits, MenuEditState state = null, Removals removals = null)
         {
-            if (root == null) return new Outcome { Message = "The avatar is no longer open." };
+            if (root == null) return new Outcome { Message = "The avatar is no longer open.", Cause = "avatar closed" };
             Undo.IncrementCurrentGroup();
             int group = Undo.GetCurrentGroup();
             Undo.SetCurrentGroupName("Save menu");
@@ -125,9 +152,10 @@ namespace Orbiters.MyAvatar.Editor.Expressions
                 // The avatar's own assets and components first; when VRCFury would then build something else, more is left to
                 // VRCFury's features, and at last everything.
                 string first = null, last = null;
+                var causes = new List<string>();
                 foreach (var strategy in new[] { Strategy.Direct, Strategy.Careful, Strategy.Features })
                 {
-                    string problem = TrySave(root, list, strategy, outcome, now, sharing, budgeted ? budget : (ParameterBudget?)null);
+                    string problem = TrySave(root, list, strategy, outcome, now, sharing, budgeted ? budget : (ParameterBudget?)null, out string cause);
                     now = null;
                     if (problem == null)
                     {
@@ -148,6 +176,7 @@ namespace Orbiters.MyAvatar.Editor.Expressions
                     }
                     first ??= problem;
                     last = problem;
+                    causes.Add(strategy + ": " + cause);
                     Diagnostics?.Invoke(strategy + ": " + problem);
                     Undo.FlushUndoRecordObjects();
                     Undo.RevertAllDownToGroup(group);
@@ -159,7 +188,7 @@ namespace Orbiters.MyAvatar.Editor.Expressions
                 }
                 Delete(imported);
                 // The last way tried (VRCFury's features only) says best what can't be done, unless VRCFury is missing.
-                return new Outcome { Message = last != null && VrcFury.Installed ? last : first };
+                return new Outcome { Message = last != null && VrcFury.Installed ? last : first, Cause = string.Join("; ", causes) + VrcFuryCause() };
             }
             catch (Exception ex)
             {
@@ -167,11 +196,13 @@ namespace Orbiters.MyAvatar.Editor.Expressions
                 Undo.RevertAllDownToGroup(group);
                 Delete(outcome);
                 Delete(imported);
-                if (ex is Failure) return new Outcome { Message = ex.Message };
+                if (ex is Failure) return new Outcome { Message = ex.Message, Cause = CauseOf(ex) + VrcFuryCause() };
                 Debug.LogException(ex);
-                return new Outcome { Message = "The menu could not be saved: " + ex.Message };
+                return new Outcome { Message = "The menu could not be saved: " + ex.Message, Cause = CauseOf(ex) + VrcFuryCause() };
             }
         }
+
+        private static string VrcFuryCause() => VrcFury.Installed ? "; VRCFury installed" : "; no VRCFury";
 
         /// <summary>How much Save writes into the avatar's own assets and components before VRCFury's features do the rest.</summary>
         private enum Strategy
@@ -198,8 +229,10 @@ namespace Orbiters.MyAvatar.Editor.Expressions
 
         // One attempt: the reason it failed, or null when the avatar now builds the edited menu with the edited settings.
         // <paramref name="now"/> is the menu the avatar builds as the attempt starts, when known.
-        private static string TrySave(GameObject root, List<MenuEdit> edits, Strategy strategy, Outcome outcome, MenuBuildResult now, Lazy<Sharing> sharing, ParameterBudget? budget)
+        private static string TrySave(GameObject root, List<MenuEdit> edits, Strategy strategy, Outcome outcome, MenuBuildResult now, Lazy<Sharing> sharing, ParameterBudget? budget,
+            out string cause)
         {
+            cause = null;
             try
             {
                 now ??= MenuBuild.Run(MenuInputs.Read(root));
@@ -239,11 +272,12 @@ namespace Orbiters.MyAvatar.Editor.Expressions
                 var built = MenuBuild.Run(MenuInputs.Read(root), new MenuBuildOptions { Pins = pins });
                 string difference = Difference(draft.Root, built.Root);
                 if (difference == null && (built.NextText != draft.NextText || built.NextIcon != draft.NextIcon)) difference = "the “Next” items";
-                if (difference != null) return "VRCFury would build a different menu (" + difference + ").";
+                if (difference != null) { cause = "the menu built differs"; return "VRCFury would build a different menu (" + difference + ")."; }
                 string settings = SettingsDifference(root, edits, draft, built);
+                if (settings != null) cause = "the settings built differ";
                 return settings == null ? null : "The settings saved are not the ones edited (" + settings + ").";
             }
-            catch (Failure failure) { return failure.Message; }
+            catch (Failure failure) { cause = CauseOf(failure); return failure.Message; }
         }
 
         // ---- Icons -----------------------------------------------------------------------------------------------------------

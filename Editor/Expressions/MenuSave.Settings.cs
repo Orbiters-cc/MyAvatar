@@ -126,7 +126,7 @@ namespace Orbiters.MyAvatar.Editor.Expressions
                 if (name == extra) continue;
                 var parameter = all.FirstOrDefault(p => p != null && p.name == name);
                 if (parameter == null || parameter.networkSynced == pair.Value.Synced.Value) continue;
-                bits += (pair.Value.Synced.Value ? 1 : -1) * VRCExpressionParameters.TypeCost(parameter.valueType);
+                bits += (pair.Value.Synced.Value ? 1 : -1) * ParameterBits.Of(parameter.valueType);
             }
             return bits;
         }

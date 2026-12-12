@@ -1,3 +1,4 @@
+using System.Linq;
 using System.Collections.Generic;
 using Orbiters.MyAvatar.Editor.Locomotion;
 using UnityEditor;
@@ -106,22 +107,33 @@ namespace Orbiters.MyAvatar.Editor
             string with = GoGoLoco.UsesModularAvatar ? "Modular Avatar" : "VRCFury";
             bool waiting = GoGoLoco.Downloads.Waiting(avatar);
             var foreign = report.Foreign;
-            var frame = Hero(foreign.Found ? "GOGOLOCO SEEMS ALREADY SET UP" : "READY FOR GOGOLOCO", foreign.Found ? "warning" : null, "GoGoLoco",
+            // Another locomotion VRCFury builds instead of the avatar's own (Rexouium 1.7's): GoGoLoco goes on in its place.
+            var others = foreign.Found ? new List<GameObject>() : report.OtherLocomotion;
+            bool replaces = others.Count > 0;
+            var frame = Hero(foreign.Found ? "GOGOLOCO SEEMS ALREADY SET UP" : replaces ? "ANOTHER LOCOMOTION ON THIS AVATAR" : "READY FOR GOGOLOCO",
+                foreign.Found || replaces ? "warning" : null, "GoGoLoco",
                 "Franada’s locomotion system: sit, lie down and pose anywhere, stay in place, and more from the Action Menu in VRChat. It goes on with " + with +
                 ", as GoGoLoco All; once it is on, you can switch to another version." +
                 (waiting ? " It goes on as soon as Unity has imported what was downloaded."
                     : GoGoLoco.Installed ? "" : " What it downloads first (Creator Companion) is shown before anything changes."));
             Button add = null;
-            add = MyAvatarEditor.PressButton(waiting ? "Downloading…" : foreign.Found ? "Add anyway" : "Add", Press);
+            add = MyAvatarEditor.PressButton(waiting ? "Downloading…" : foreign.Found ? "Add anyway" : replaces ? "Add in its place" : "Add", Press);
             add.AddToClassList(foreign.Found ? "ft-ghost" : "ft-primary");
             add.tooltip = foreign.Found
                 ? "Add GoGoLoco from My Avatar beside the setup already on this avatar (one Undo step). Only if you know the other one is not GoGoLoco or you will remove it."
-                : "Add GoGoLoco to this avatar (one Undo step).";
+                : replaces
+                    ? "Add GoGoLoco to this avatar and leave " + string.Join(" and ", others.Select(o => "“" + o.name + "”")) + " out of uploads (one Undo step)."
+                    : "Add GoGoLoco to this avatar (one Undo step).";
             add.SetEnabled(!waiting);
             if (foreign.Found)
             {
                 ToolHero.DuplicateWarning(frame.Actions, DuplicateSetups.GoGoLoco, foreign, installed: false);
                 SelectOther(frame.Actions, foreign.Object);
+            }
+            else if (replaces)
+            {
+                ToolHero.Warning(frame.Actions, GoGoLoco.OtherLocomotionWarning(others, installed: false), strong: false);
+                SelectOther(frame.Actions, others[0]);
             }
             frame.Actions.Add(add);
 
@@ -149,7 +161,10 @@ namespace Orbiters.MyAvatar.Editor
                 schedule.Execute(() =>
                 {
                     string result = root != null ? GoGoLoco.Start(avatar, root.transform) : "The avatar is no longer open.";
-                    SetNote(result, result != null);
+                    if (result == null && replaces)
+                        SetNote("GoGoLoco is on in place of " + string.Join(" and ", others.Where(o => o != null).Select(o => "“" + o.name + "”")) +
+                                ", which stays in the scene but is left out of uploads. Removing GoGoLoco brings it back.", false);
+                    else SetNote(result, result != null);
                     add.SetEnabled(true);
                     Refresh();
                 });
@@ -167,6 +182,23 @@ namespace Orbiters.MyAvatar.Editor
             {
                 ToolHero.DuplicateWarning(frame.Actions, DuplicateSetups.GoGoLoco, foreign, installed: true);
                 SelectOther(frame.Actions, foreign.Object);
+            }
+            else if (report.OtherLocomotion.Count > 0)
+            {
+                // GoGoLoco added beside it (before My Avatar knew of it): VRCFury stops every upload until one makes way.
+                var others = report.OtherLocomotion;
+                ToolHero.Warning(frame.Actions, GoGoLoco.OtherLocomotionWarning(others, installed: true), strong: true);
+                var leave = MyAvatarEditor.Button("Leave it out of uploads", () =>
+                {
+                    Undo.IncrementCurrentGroup();
+                    GoGoLoco.LeaveOut(others);
+                    Undo.SetCurrentGroupName("Leave the other locomotion out of uploads");
+                    Refresh();
+                });
+                leave.AddToClassList("ft-primary");
+                leave.tooltip = "Tag " + string.Join(" and ", others.Select(o => "“" + o.name + "”")) + " EditorOnly: it stays in the scene, uploads leave it out (one Undo step).";
+                frame.Actions.Add(leave);
+                SelectOther(frame.Actions, others[0]);
             }
             ShowVariants(frame.Frame, prefab);
             var select = MyAvatarEditor.Button("Select", () => { Selection.activeGameObject = prefab; EditorGUIUtility.PingObject(prefab); });
@@ -250,7 +282,7 @@ namespace Orbiters.MyAvatar.Editor
             if (other == null || (root != null && other == root)) return;
             var select = MyAvatarEditor.Button("Select the other", () => { Selection.activeGameObject = other; EditorGUIUtility.PingObject(other); });
             select.AddToClassList("ft-ghost");
-            select.tooltip = "Select “" + other.name + "”, the other GoGoLoco setup on this avatar.";
+            select.tooltip = "Select “" + other.name + "” on this avatar.";
             actions.Add(select);
         }
 

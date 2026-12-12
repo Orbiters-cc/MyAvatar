@@ -130,7 +130,7 @@ namespace Orbiters.MyAvatar.Editor.Expressions
                 foreach (var p in parameters.parameters.Where(p => p != null && unused.Contains(p.name)))
                 {
                     report.Parameters++;
-                    if (p.networkSynced) report.Bits += VRCExpressionParameters.TypeCost(p.valueType);
+                    if (p.networkSynced) report.Bits += ParameterBits.Of(p.valueType);
                 }
                 parameters.parameters = parameters.parameters.Where(p => p == null || !unused.Contains(p.name)).ToArray();
                 EditorUtility.SetDirty(parameters);

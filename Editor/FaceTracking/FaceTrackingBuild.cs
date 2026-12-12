@@ -289,7 +289,7 @@ namespace Orbiters.MyAvatar.Editor.FaceTracking
                 {
                     if (parameter == null || !removed.Contains(parameter.name)) { kept.Add(parameter); continue; }
                     left++;
-                    if (parameter.networkSynced) bits += VRCExpressionParameters.TypeCost(parameter.valueType);
+                    if (parameter.networkSynced) bits += ParameterBits.Of(parameter.valueType);
                 }
                 parameters.parameters = kept.ToArray();
                 controls = RemoveControls(descriptor.expressionsMenu, removed, new HashSet<VRCExpressionsMenu>());

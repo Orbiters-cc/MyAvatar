@@ -93,6 +93,29 @@ namespace Orbiters.MyAvatar.Editor.Tests
             }
         }
 
+        // A save that fails says why in diagnostics, in fixed words: each way of saving tried and where it stopped, never the
+        // menu's own words (the person sees those in the editor).
+        [Test]
+        public void AFailedSaveGivesDiagnosticsItsCauseWithoutTheMenusWords()
+        {
+            if (!VrcFury.Installed) Assert.Ignore("VRCFury is not installed.");
+            using (var fixture = new MenuFixture(many: false))
+            {
+                var scarf = Node(fixture.Root, "Scarf");
+                var edits = new List<MenuEdit> { new MenuEdit { kind = MenuEditKind.Type, id = scarf.Id, index = (int)ControlType.Button } };
+
+                var outcome = MenuSave.Save(fixture.Root, edits);
+
+                Assert.False(outcome.Saved);
+                StringAssert.Contains("Scarf", outcome.Message, "the person is told which item");
+                string report = MenuEditorWindow.SaveFailedReport(outcome);
+                StringAssert.DoesNotContain("Scarf", report);
+                foreach (var way in new[] { "Direct: ", "Careful: ", "Features: " }) StringAssert.Contains(way, report);
+                StringAssert.Contains("stopped in", report);
+                StringAssert.Contains("VRCFury installed", report);
+            }
+        }
+
         // The menus and parameters a prefab uses too are copied before an item's settings change: the prefab keeps its own.
         [Test]
         public void MenusAndParametersAPrefabUsesAreCopiedFirst()

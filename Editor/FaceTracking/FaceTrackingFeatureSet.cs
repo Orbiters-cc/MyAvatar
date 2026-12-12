@@ -170,11 +170,7 @@ namespace Orbiters.MyAvatar.Editor.FaceTracking
         internal static int SyncedCost(VRCExpressionParameters.Parameter p)
         {
             if (p == null || !AvatarParameterBudget.IsSynced(p)) return 0;
-#if MYAVATAR_VRCSDK_3_10_6_OR_NEWER
-            return p.GetBitWidthByType();
-#else
-            return VRCExpressionParameters.TypeCost(p.valueType);
-#endif
+            return ParameterBits.Of(p.valueType);
         }
 
         // Every parameter budget (My Avatar's, the gallery's, the Toolkit's) counts the template as it will upload.

@@ -140,6 +140,79 @@ namespace Orbiters.MyAvatar.Editor.Tests
             finally { EditorSceneManager.ClosePreviewScene(scene); }
         }
 
+        // Rexouium 1.7 ships “LocomotionReplace”: a VRCFury Full Controller replacing the Base layer with its own locomotion.
+        // It has no Go/ parameter, so it was not seen, and VRCFury stopped every upload with GoGoLoco beside it ("multiple
+        // locomotion implementations").
+        private static GameObject FullController(Transform parent, string name, VRCAvatarDescriptor.AnimLayerType type, bool append = false)
+        {
+            var api = Orbiters.Toolkit.Editor.VRChat.VrcFury.Find("com.vrcfury.api.FuryComponents");
+            if (api == null) Assert.Ignore("VRCFury's API is not in this project.");
+            var carrier = new GameObject(name); carrier.transform.SetParent(parent, false);
+            var full = api.GetMethod("CreateFullController").Invoke(null, new object[] { carrier });
+            var controller = new UnityEditor.Animations.AnimatorController { name = name };
+            full.GetType().GetMethod("AddController").Invoke(full, new object[] { controller, type });
+            if (append) full.GetType().GetMethod("AppendLocomotion").Invoke(full, null);
+            return carrier;
+        }
+
+        [Test]
+        public void AnotherVrcFuryLocomotionIsFound()
+        {
+            if (!Orbiters.Toolkit.Editor.VRChat.VrcFury.Installed) Assert.Ignore("VRCFury is not installed.");
+            var scene = EditorSceneManager.NewPreviewScene();
+            try
+            {
+                var avatar = new GameObject("Avatar");
+                UnityEngine.SceneManagement.SceneManager.MoveGameObjectToScene(avatar, scene);
+                avatar.AddComponent<VRCAvatarDescriptor>();
+                var replace = FullController(avatar.transform, "LocomotionReplace", VRCAvatarDescriptor.AnimLayerType.Base);
+                FullController(avatar.transform, "Toggles", VRCAvatarDescriptor.AnimLayerType.FX);
+                FullController(avatar.transform, "Extra idle", VRCAvatarDescriptor.AnimLayerType.Base, append: true);
+
+                CollectionAssert.AreEqual(new[] { replace }, GoGoLoco.OtherLocomotion(avatar.transform, null), "an FX controller, or one adding to the locomotion, builds beside GoGoLoco");
+                CollectionAssert.AreEqual(new[] { replace }, GoGoLoco.Inspect(avatar.transform).OtherLocomotion);
+                Assert.False(GoGoLoco.Inspect(avatar.transform).Foreign.Found, "not GoGoLoco: the frame says what it is instead");
+                string warning = GoGoLoco.OtherLocomotionWarning(new[] { replace }, installed: false);
+                StringAssert.Contains("“LocomotionReplace”", warning);
+                StringAssert.Contains("VRCFury builds only one", warning);
+                StringAssert.Contains("left out of uploads", warning);
+
+                replace.tag = "EditorOnly";
+                CollectionAssert.IsEmpty(GoGoLoco.OtherLocomotion(avatar.transform, null), "left out of uploads: no conflict");
+                CollectionAssert.AreEqual(new[] { replace }, GoGoLoco.OtherLocomotion(avatar.transform, null, leftOut: true));
+            }
+            finally { EditorSceneManager.ClosePreviewScene(scene); }
+        }
+
+        // Adding GoGoLoco puts it in the other locomotion's place in one Undo step; removing it brings that one back.
+        [Test]
+        public void GoGoLocoGoesOnInTheOtherLocomotionsPlaceAndRemovingItBringsItBack()
+        {
+            if (!GoGoLoco.Installed || !Orbiters.Toolkit.Editor.VRChat.VrcFury.Installed) Assert.Ignore("GoGoLoco or VRCFury is not installed.");
+            var scene = EditorSceneManager.NewPreviewScene();
+            try
+            {
+                var avatar = new GameObject("Avatar");
+                UnityEngine.SceneManagement.SceneManager.MoveGameObjectToScene(avatar, scene);
+                avatar.AddComponent<VRCAvatarDescriptor>();
+                var replace = FullController(avatar.transform, "LocomotionReplace", VRCAvatarDescriptor.AnimLayerType.Base);
+
+                Undo.IncrementCurrentGroup();
+                Assert.IsNull(GoGoLoco.Apply(avatar.transform));
+
+                var report = GoGoLoco.Inspect(avatar.transform);
+                Assert.IsNotNull(report.Prefab);
+                Assert.AreEqual("EditorOnly", replace.tag, "left out of uploads: VRCFury builds GoGoLoco alone");
+                CollectionAssert.IsEmpty(report.OtherLocomotion);
+
+                GoGoLoco.Remove(report.Prefab);
+                Assert.IsNull(GoGoLoco.Inspect(avatar.transform).Prefab);
+                Assert.AreEqual("Untagged", replace.tag, "back in uploads");
+                foreach (var t in avatar.GetComponentsInChildren<Transform>(true)) Undo.ClearUndo(t.gameObject);
+            }
+            finally { EditorSceneManager.ClosePreviewScene(scene); }
+        }
+
         [Test]
         public void GoGoLocoIsOfferedOnHumanoidAvatarsOnly()
         {

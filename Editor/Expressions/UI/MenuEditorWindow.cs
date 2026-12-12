@@ -1375,7 +1375,7 @@ namespace Orbiters.MyAvatar.Editor.Expressions
         {
             var asset = root.GetComponent<VRCAvatarDescriptor>()?.expressionParameters;
             bool counted = asset != null && asset.parameters != null && asset.parameters.Any(p => p != null && p.name == info.Parameter && p.networkSynced);
-            int cost = counted ? 0 : VRCExpressionParameters.TypeCost(info.ParameterType ?? VRCExpressionParameters.ValueType.Bool);
+            int cost = counted ? 0 : ParameterBits.Of(info.ParameterType ?? VRCExpressionParameters.ValueType.Bool);
             why = MenuSave.SyncedBitsProblem(root, draft, cost, info.Parameter);
             return why == null;
         }
@@ -1598,6 +1598,10 @@ namespace Orbiters.MyAvatar.Editor.Expressions
             if (string.IsNullOrEmpty(hint.text)) hint.text = DefaultHint;
         }
 
+        /// <summary>What diagnostics get of a failed save: its cause in fixed words, never the menu's own.</summary>
+        internal static string SaveFailedReport(MenuSave.Outcome outcome) =>
+            "Menu editor: the menu could not be saved" + (string.IsNullOrEmpty(outcome?.Cause) ? "." : " (" + outcome.Cause + ").");
+
         // Whether the changes are saved now (none left to save counts).
         private bool Save()
         {
@@ -1632,8 +1636,8 @@ namespace Orbiters.MyAvatar.Editor.Expressions
                 else
                 {
                     SetStatus(outcome.Message, true);
-                    // The menu's own words name its items: diagnostics get the failure without them.
-                    MyAvatarIssueReporter.Reporter.Shown("Menu editor: the menu could not be saved.");
+                    // The menu's own words name its items: diagnostics get the failure without them, as its cause in fixed words.
+                    MyAvatarIssueReporter.Reporter.Shown(SaveFailedReport(outcome));
                 }
             }
             finally

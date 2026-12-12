@@ -41,6 +41,20 @@ namespace Orbiters.MyAvatar.Editor.Tests
             Assert.Null(UploadTextures.Copy(change), "80 x 11 isn't whole BC7 blocks: no copy, no exception");
         }
 
+        // The download-size estimate measures a copy through Data, not Copy: the same size check, so Unity's compressor
+        // never gets a size it rejects ("Compressed TextureFormat ... requires a texture size that is a multiple of 4" in
+        // red in the person's console, at every estimate).
+        [Test] public void TheEstimateNeverCompressesASizeTheFormatCantHave()
+        {
+            var layout = Image("Strip", 160, 22, FilterMode.Bilinear);
+            var change = new TextureOptimization.TexturePlan
+            {
+                texture = layout, path = AssetDatabase.GetAssetPath(layout), format = TextureFormat.DXT1, width = 80, height = 11,
+            };
+            // Unity's own error, were the compressor reached, fails the test as an unhandled log.
+            Assert.Null(UploadTextures.Data(change, cache: false), "80 x 11 isn't whole DXT1 blocks: measured as it is");
+        }
+
         // The copies' mips keep a cut-out's coverage and a normal map's X moves to red as the per-texel passes did (kept here
         // as the reference): the same texels, read where the texture keeps them and counted once per mip.
         [Test] public void CoverageAndNormalSwizzleMatchThePerTexelPasses()
