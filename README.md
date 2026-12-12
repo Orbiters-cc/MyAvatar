@@ -1,5 +1,11 @@
 # My Avatar
 
+## 0.11.2 — 2026-12-12
+
+- GoGoLoco and Face tracking now notice when the avatar already has them set up another way: merged into the creator's own controllers, from a creator's prefab, or through Modular Avatar or VRCFury parts. The frame shows a warning naming what was found, with a button to select it, before anything is added twice.
+- When My Avatar's GoGoLoco or face tracking is on and another setup is also on the avatar, the frame says it is set up twice and that only one should be kept.
+- Older SRanipal face tracking templates are now recognised as face tracking.
+
 ## 0.11.1 — 2026-12-10
 
 - The values of the face tracking quick-settings sliders stay inside their card instead of being cut off at the right edge.
