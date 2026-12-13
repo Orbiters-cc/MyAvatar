@@ -87,7 +87,10 @@ namespace Orbiters.MyAvatar.Editor
         // VRCFaceTracking's parameters: Unified Expressions ("v2/JawOpen", "FT/v2/EyeLidLeft"), OSCmooth's ("OSCm/..."), and
         // the first templates' (SRanipal names: "EyesY", "LeftEyeLidExpandedSqueeze", "JawOpenSuck", "SmileSadRight", with
         // binary parts "SmileSadRight1", "SmileSadRightNegative").
-        private static readonly Regex UnifiedParameter = new Regex(@"^(?:FT/)?v2/|^FT/|^OSCm/", RegexOptions.CultureInvariant);
+        // "FT/" alone is a creator's folder as much as face tracking's ("FT/Hat"): only Unified Expressions under it count
+        // at once, an old name under it ("FT/JawOpen") counts as that old name.
+        private static readonly Regex UnifiedParameter = new Regex(@"^(?:FT/)?v2/|^OSCm/", RegexOptions.CultureInvariant);
+        private static readonly Regex FtFolder = new Regex(@"^FT/", RegexOptions.CultureInvariant);
         private static readonly Regex TrackingState = new Regex(@"^(?:EyeTrackingActive|LipTrackingActive|EyeDilationEnable|FacialExpressionsDisabled?)$", RegexOptions.CultureInvariant);
         private static readonly Regex LegacyParameter = new Regex(
             @"^(?:(?:Left|Right|Combined)?Eyes?(?:X|Y|Lid|LidExpanded|LidExpandedSqueeze|Widen|Squeeze|Dilation|PupilDiameter|Constrict)" +
@@ -103,7 +106,10 @@ namespace Orbiters.MyAvatar.Editor
         private static readonly Regex BinaryPart = new Regex(@"(?:1|2|4|8|16|32|Negative)$", RegexOptions.CultureInvariant);
 
         internal static bool IsFaceTrackingParameter(string name) =>
-            !string.IsNullOrEmpty(name) && (UnifiedParameter.IsMatch(name) || TrackingState.IsMatch(name) || LegacyParameter.IsMatch(BinaryPart.Replace(name, "")));
+            !string.IsNullOrEmpty(name) && (UnifiedParameter.IsMatch(name) || TrackingState.IsMatch(Bare(name)) || LegacyParameter.IsMatch(Legacy(name)));
+
+        private static string Bare(string name) => FtFolder.Replace(name, "");
+        private static string Legacy(string name) => BinaryPart.Replace(Bare(name), "");
 
         /// <summary>
         /// Face tracking: one Unified Expressions, OSCmooth or tracking-state parameter is enough (no avatar has those for
@@ -113,8 +119,8 @@ namespace Orbiters.MyAvatar.Editor
         {
             Name = "Face tracking", Word = "face tracking", ParameterWord = "face tracking parameters",
             IsParameter = IsFaceTrackingParameter,
-            Enough = names => names.Any(n => UnifiedParameter.IsMatch(n) || TrackingState.IsMatch(n)) ||
-                              names.Select(n => BinaryPart.Replace(n, "")).Distinct().Count() >= 4,
+            Enough = names => names.Any(n => UnifiedParameter.IsMatch(n) || TrackingState.IsMatch(Bare(n))) ||
+                              names.Where(n => LegacyParameter.IsMatch(Legacy(n))).Select(Legacy).Distinct().Count() >= 4,
             IsPackageAsset = path => !string.IsNullOrEmpty(path) &&
                 (path.StartsWith(global::Orbiters.MyAvatar.Editor.FaceTracking.FaceTrackingDetection.PackageFolder + "/", StringComparison.Ordinal) ||
                  path.StartsWith(global::Orbiters.MyAvatar.Editor.FaceTracking.FaceTrackingNative.PawlygonPackageFolder + "/", StringComparison.Ordinal)),
@@ -349,7 +355,17 @@ namespace Orbiters.MyAvatar.Editor
                      .Concat(descriptor.specialAnimationLayers ?? Array.Empty<VRCAvatarDescriptor.CustomAnimLayer>()))
                 Add(layer.isDefault ? null : layer.animatorController);
             Add(descriptor.customExpressions ? descriptor.expressionParameters : null);
-            Add(descriptor.customExpressions ? descriptor.expressionsMenu : null);
+            // The menu with its submenus: a control changed in a submenu changes what the menu counts.
+            var menus = new HashSet<VRCExpressionsMenu>();
+            void AddMenu(VRCExpressionsMenu menu)
+            {
+                if (menu == null || !menus.Add(menu)) return;
+                Add(menu);
+                foreach (var control in menu.controls ?? new List<VRCExpressionsMenu.Control>())
+                    if (control != null && control.type == VRCExpressionsMenu.Control.ControlType.SubMenu) AddMenu(control.subMenu);
+            }
+            if (descriptor.customExpressions) AddMenu(descriptor.expressionsMenu);
+            else Add(null);
             return key;
         }
     }

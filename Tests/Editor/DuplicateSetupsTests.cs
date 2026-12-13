@@ -194,6 +194,9 @@ namespace Orbiters.MyAvatar.Editor.Tests
         [TestCase("Go/Stationary", false)]
         [TestCase("VRCEmote", false)]
         [TestCase("Hat", false)]
+        [TestCase("FT/Hat", false)]
+        [TestCase("FT/JawOpen", true)]
+        [TestCase("FT/EyeTrackingActive", true)]
         [TestCase("EyeSlit", false)]
         [TestCase("Mouth", false)]
         [TestCase("", false)]
@@ -291,6 +294,30 @@ namespace Orbiters.MyAvatar.Editor.Tests
             controller.AddParameter("Go/Stationary", AnimatorControllerParameterType.Bool);
             EditorUtility.SetDirty(controller);
             Assert.AreNotEqual(assigned, DuplicateSetups.Key(root.transform), "a controller edited");
+        }
+
+        [Test]
+        public void ACreatorsFtFolderIsNotFaceTracking()
+        {
+            // "FT/" is also a creator's own folder for outfit toggles: one such parameter, read by no layer, is no setup.
+            var root = Avatar();
+            SetLayer(root, VRCAvatarDescriptor.AnimLayerType.FX, Controller("Creator FX", new[] { "FT/Hat", "FT/Glasses", "FT/Shoes", "FT/Coat" }));
+            Descriptor(root).expressionParameters = Parameters("Creator Params", new[] { "FT/Hat", "FT/Glasses", "FT/Shoes", "FT/Coat" });
+            Assert.IsEmpty(FaceTrackingDetection.Inspect(root.transform).Foreign.Signals);
+        }
+
+        [Test]
+        public void TheKeyMovesWhenASubmenuChanges()
+        {
+            var root = Avatar();
+            var sub = Menu("Creator Sub", new[] { "Hat" });
+            var menu = Menu("Creator Menu", new string[0]);
+            menu.controls.Add(new VRCExpressionsMenu.Control { name = "More", type = VRCExpressionsMenu.Control.ControlType.SubMenu, subMenu = sub });
+            Descriptor(root).expressionsMenu = menu;
+            long before = DuplicateSetups.Key(root.transform);
+            sub.controls.Add(new VRCExpressionsMenu.Control { name = "Jaw", type = VRCExpressionsMenu.Control.ControlType.Toggle, parameter = new VRCExpressionsMenu.Control.Parameter { name = "FT/v2/JawOpen" } });
+            EditorUtility.SetDirty(sub);
+            Assert.AreNotEqual(before, DuplicateSetups.Key(root.transform), "a submenu edited");
         }
 
         // ---- The frames -------------------------------------------------------------------------------------------
