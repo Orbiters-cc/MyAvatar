@@ -243,6 +243,153 @@ namespace Orbiters.MyAvatar.Editor.Tests
             finally { EditorSceneManager.ClosePreviewScene(scene); }
         }
 
+        // A Full Controller replacing Base on an object that carries other features or has objects under it: tagging that
+        // object EditorOnly took them all out of uploads with it, the scene still showing them. My Avatar now leaves out an
+        // object of its own only; otherwise nothing changes, and it says what the object also carries and what to do.
+        [Test]
+        public void ALocomotionSharingItsObjectIsNeverLeftOutAndNothingChanges()
+        {
+            if (!GoGoLoco.Installed || !Orbiters.Toolkit.Editor.VRChat.VrcFury.Installed) Assert.Ignore("GoGoLoco or VRCFury is not installed.");
+            var api = Orbiters.Toolkit.Editor.VRChat.VrcFury.Find("com.vrcfury.api.FuryComponents");
+            var scene = EditorSceneManager.NewPreviewScene();
+            try
+            {
+                var avatar = new GameObject("Avatar");
+                UnityEngine.SceneManagement.SceneManager.MoveGameObjectToScene(avatar, scene);
+                avatar.AddComponent<VRCAvatarDescriptor>();
+
+                // A host with an FX toggle of its own beside the locomotion.
+                var body = FullController(avatar.transform, "Body", VRCAvatarDescriptor.AnimLayerType.Base);
+                var toggles = api.GetMethod("CreateFullController").Invoke(null, new object[] { body });
+                toggles.GetType().GetMethod("AddController").Invoke(toggles, new object[] { new UnityEditor.Animations.AnimatorController { name = "Toggles" }, VRCAvatarDescriptor.AnimLayerType.FX });
+                AssertNothingChanges(avatar, body, "“Body”", "Full Controller for Base", "another VRCFury Full Controller");
+
+                // A dedicated object with an accessory under it.
+                Object.DestroyImmediate(body);
+                var walk = FullController(avatar.transform, "Walk", VRCAvatarDescriptor.AnimLayerType.Base);
+                new GameObject("Hat").transform.SetParent(walk.transform, false);
+                AssertNothingChanges(avatar, walk, "“Walk”", "the object “Hat” under it");
+
+                // One Full Controller mixing the locomotion with an FX controller.
+                Object.DestroyImmediate(walk);
+                var mixed = new GameObject("Mixed"); mixed.transform.SetParent(avatar.transform, false);
+                var both = api.GetMethod("CreateFullController").Invoke(null, new object[] { mixed });
+                both.GetType().GetMethod("AddController").Invoke(both, new object[] { new UnityEditor.Animations.AnimatorController { name = "Mixed sit" }, VRCAvatarDescriptor.AnimLayerType.Sitting });
+                both.GetType().GetMethod("AddController").Invoke(both, new object[] { new UnityEditor.Animations.AnimatorController { name = "Mixed FX" }, VRCAvatarDescriptor.AnimLayerType.FX });
+                AssertNothingChanges(avatar, mixed, "“Mixed”", "the FX controller in that same Full Controller");
+
+                // On the avatar itself.
+                Object.DestroyImmediate(mixed);
+                var own = api.GetMethod("CreateFullController").Invoke(null, new object[] { avatar });
+                own.GetType().GetMethod("AddController").Invoke(own, new object[] { new UnityEditor.Animations.AnimatorController { name = "Root walk" }, VRCAvatarDescriptor.AnimLayerType.Base });
+                AssertNothingChanges(avatar, avatar, "“Avatar”", "since it is on the avatar itself");
+            }
+            finally { EditorSceneManager.ClosePreviewScene(scene); }
+        }
+
+        private static void AssertNothingChanges(GameObject avatar, GameObject host, params string[] said)
+        {
+            var report = GoGoLoco.Inspect(avatar.transform);
+            CollectionAssert.AreEqual(new[] { host }, report.OtherLocomotion);
+            Assert.NotNull(report.Shared, "the frame says why it cannot be left out");
+            int children = avatar.transform.childCount;
+            Undo.IncrementCurrentGroup();
+            string problem = GoGoLoco.Apply(avatar.transform);
+            Assert.NotNull(problem, "GoGoLoco does not go on");
+            foreach (string words in said) StringAssert.Contains(words, problem);
+            StringAssert.Contains("onto an object of its own", problem, "what to do");
+            Assert.AreEqual("Untagged", host.tag, "nothing left out");
+            Assert.IsNull(host.GetComponent<Orbiters.MyAvatar.MyAvatarLeftOut>());
+            Assert.AreEqual(children, avatar.transform.childCount, "no GoGoLoco added");
+            Assert.NotNull(GoGoLoco.LeaveOut(avatar.transform, report.OtherLocomotion), "“Leave it out of uploads” refuses too");
+            Assert.AreEqual("Untagged", host.tag);
+        }
+
+        // Added in its place, GoGoLoco says what it left out; deleted in the Hierarchy instead of removed, what it left out
+        // is still out of uploads: the frame says so and brings it back.
+        [Test]
+        public void WhatGoGoLocoLeftOutIsSaidAndALeftoverIsBroughtBack()
+        {
+            if (!GoGoLoco.Installed || !Orbiters.Toolkit.Editor.VRChat.VrcFury.Installed) Assert.Ignore("GoGoLoco or VRCFury is not installed.");
+            var scene = EditorSceneManager.NewPreviewScene();
+            try
+            {
+                var avatar = new GameObject("Avatar");
+                UnityEngine.SceneManagement.SceneManager.MoveGameObjectToScene(avatar, scene);
+                avatar.AddComponent<VRCAvatarDescriptor>();
+                var replace = FullController(avatar.transform, "LocomotionReplace", VRCAvatarDescriptor.AnimLayerType.Base);
+                StringAssert.Contains("“LocomotionReplace” (its VRCFury Full Controller for Base)", GoGoLoco.OtherLocomotionWarning(new[] { replace }, installed: false));
+
+                Undo.IncrementCurrentGroup();
+                Assert.IsNull(GoGoLoco.Apply(avatar.transform, new[] { replace }));
+                var report = GoGoLoco.Inspect(avatar.transform);
+                CollectionAssert.AreEqual(new[] { replace }, report.LeftOut, "what it left out, for the frame to say");
+                Assert.IsNull(report.Shared);
+
+                Undo.DestroyObjectImmediate(report.Prefab);
+                report = GoGoLoco.Inspect(avatar.transform);
+                Assert.False(report.SetUp);
+                CollectionAssert.AreEqual(new[] { replace }, report.LeftOut, "still out of uploads without GoGoLoco");
+                GoGoLoco.BringBack(avatar.transform);
+                Assert.AreEqual("Untagged", replace.tag);
+                CollectionAssert.IsEmpty(GoGoLoco.Inspect(avatar.transform).LeftOut);
+                foreach (var t in avatar.GetComponentsInChildren<Transform>(true)) Undo.ClearUndo(t.gameObject);
+            }
+            finally { EditorSceneManager.ClosePreviewScene(scene); }
+        }
+
+        // What the frame showed would be left out is what is left out, or nothing changes.
+        [Test]
+        public void AddingLeavesOutOnlyWhatTheFrameShowed()
+        {
+            if (!GoGoLoco.Installed || !Orbiters.Toolkit.Editor.VRChat.VrcFury.Installed) Assert.Ignore("GoGoLoco or VRCFury is not installed.");
+            var scene = EditorSceneManager.NewPreviewScene();
+            try
+            {
+                var avatar = new GameObject("Avatar");
+                UnityEngine.SceneManagement.SceneManager.MoveGameObjectToScene(avatar, scene);
+                avatar.AddComponent<VRCAvatarDescriptor>();
+                int children = avatar.transform.childCount;
+                // The frame showed a clean Add; a replacement controller came meanwhile.
+                var replace = FullController(avatar.transform, "LocomotionReplace", VRCAvatarDescriptor.AnimLayerType.Base);
+                string problem = GoGoLoco.Apply(avatar.transform, Array.Empty<GameObject>());
+                StringAssert.Contains("changed since this was shown", problem);
+                Assert.AreEqual("Untagged", replace.tag);
+                Assert.AreEqual(children + 1, avatar.transform.childCount, "no GoGoLoco added");
+            }
+            finally { EditorSceneManager.ClosePreviewScene(scene); }
+        }
+
+        // An old GoGoLoco prefab under an EditorOnly parent is not uploaded: it is not GoGoLoco being on, and an active one
+        // after it is the one on the avatar.
+        [Test]
+        public void APackagesPrefabLeftOutOfUploadsIsNotTheOneOn()
+        {
+            string folder = "Assets/__OrbitersPackageUseTest-" + Guid.NewGuid().ToString("N");
+            var scene = EditorSceneManager.NewPreviewScene();
+            try
+            {
+                AssetDatabase.CreateFolder("Assets", folder.Substring("Assets/".Length));
+                var source = new GameObject("Locomotion");
+                var prefab = PrefabUtility.SaveAsPrefabAsset(source, folder + "/Locomotion.prefab");
+                Object.DestroyImmediate(source);
+                var avatar = new GameObject("Avatar");
+                UnityEngine.SceneManagement.SceneManager.MoveGameObjectToScene(avatar, scene);
+                var shelf = new GameObject("Old"); shelf.transform.SetParent(avatar.transform, false); shelf.tag = "EditorOnly";
+                var old = (GameObject)PrefabUtility.InstantiatePrefab(prefab, shelf.transform);
+                Func<string, bool> ours = p => p.StartsWith(folder + "/", StringComparison.Ordinal);
+                Assert.IsNull(PackageUse.Prefab(avatar.transform, ours), "left out of uploads: not on the avatar");
+                var active = (GameObject)PrefabUtility.InstantiatePrefab(prefab, avatar.transform);
+                Assert.AreEqual(active, PackageUse.Prefab(avatar.transform, ours), "the one uploads take");
+                Assert.AreNotEqual(old, PackageUse.Prefab(avatar.transform, ours));
+            }
+            finally
+            {
+                EditorSceneManager.ClosePreviewScene(scene);
+                AssetDatabase.DeleteAsset(folder);
+            }
+        }
+
         [Test]
         public void GoGoLocoIsOfferedOnHumanoidAvatarsOnly()
         {

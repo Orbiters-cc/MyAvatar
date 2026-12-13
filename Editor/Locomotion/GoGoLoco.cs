@@ -33,6 +33,13 @@ namespace Orbiters.MyAvatar.Editor.Locomotion
         /// 1.7's “LocomotionReplace”. VRCFury builds only one, so beside GoGoLoco the upload stops. Empty when none.
         /// </summary>
         public List<GameObject> OtherLocomotion = new List<GameObject>();
+        /// <summary>
+        /// Why <see cref="OtherLocomotion"/> cannot be left out of uploads on its own (its object carries more than that
+        /// locomotion: other features, objects under it, or it is the avatar), or null when it can.
+        /// </summary>
+        public string Shared;
+        /// <summary>What My Avatar left out of uploads for GoGoLoco (tagged EditorOnly, with its mark), still out.</summary>
+        public List<GameObject> LeftOut = new List<GameObject>();
 
         public bool SetUp => Prefab != null || Existing != null;
     }
@@ -81,6 +88,8 @@ namespace Orbiters.MyAvatar.Editor.Locomotion
             report.Prefab = PackageUse.Prefab(root, IsGoGoLocoAsset);
             report.Foreign = DuplicateSetups.Find(root, DuplicateSetups.GoGoLoco, report.Prefab != null ? report.Prefab.transform : null);
             report.OtherLocomotion = OtherLocomotion(root, report.Prefab != null ? report.Prefab.transform : null);
+            report.Shared = Shared(report.OtherLocomotion, root);
+            report.LeftOut = LeftOut(root);
             if (report.Prefab != null) { report.Variant = VariantOf(report.Prefab); return report; }
             var component = PackageUse.Component(root, IsGoGoLocoAsset);
             if (component != null) { report.ExistingObject = component.gameObject; report.Existing = "GoGoLoco on “" + component.name + "”"; return report; }
@@ -116,21 +125,117 @@ namespace Orbiters.MyAvatar.Editor.Locomotion
                 if (kind != "FullController" || found.Contains(component.gameObject)) continue;
                 if (ours != null && component.transform.IsChildOf(ours)) continue;
                 if (EditorOnly(component.transform, root) != leftOut) continue;
-                // A Full Controller set to add to the locomotion rather than replace it builds beside GoGoLoco.
-                if (VrcFury.Field(feature, "overwriteLocomotion") is bool overwrite && !overwrite) continue;
-                bool locomotion = false, gogoLoco = false;
-                foreach (var entry in VrcFury.Field(feature, "controllers") as IEnumerable ?? Array.Empty<object>())
-                {
-                    var controller = VrcFury.ObjectReference(VrcFury.Field(entry, "controller"));
-                    if (controller == null) continue;
-                    if (IsGoGoLocoAsset(AssetDatabase.GetAssetPath(controller))) gogoLoco = true;
-                    var type = VrcFury.Field(entry, "type");
-                    if (type != null && LocomotionLayers.Contains((VRCAvatarDescriptor.AnimLayerType)Convert.ToInt32(type))) locomotion = true;
-                }
-                if (locomotion && !gogoLoco) found.Add(component.gameObject);
+                if (ReplacesLocomotion(feature, out _, out _)) found.Add(component.gameObject);
             }
             return found;
         }
+
+        /// <summary>
+        /// Whether a VRCFury Full Controller (its feature) replaces a locomotion layer with a controller that is not
+        /// GoGoLoco's, with the locomotion layers it replaces and the other layers it adds to (FX, Gesture...).
+        /// </summary>
+        private static bool ReplacesLocomotion(object feature, out List<string> locomotion, out List<string> others)
+        {
+            locomotion = new List<string>(); others = new List<string>();
+            // A Full Controller set to add to the locomotion rather than replace it builds beside GoGoLoco.
+            if (VrcFury.Field(feature, "overwriteLocomotion") is bool overwrite && !overwrite) return false;
+            bool gogoLoco = false;
+            foreach (var entry in VrcFury.Field(feature, "controllers") as IEnumerable ?? Array.Empty<object>())
+            {
+                var controller = VrcFury.ObjectReference(VrcFury.Field(entry, "controller"));
+                if (controller == null) continue;
+                if (IsGoGoLocoAsset(AssetDatabase.GetAssetPath(controller))) gogoLoco = true;
+                var type = VrcFury.Field(entry, "type");
+                if (type == null) continue;
+                var layer = (VRCAvatarDescriptor.AnimLayerType)Convert.ToInt32(type);
+                var list = LocomotionLayers.Contains(layer) ? locomotion : others;
+                string name = LayerName(layer);
+                if (!list.Contains(name)) list.Add(name);
+            }
+            return locomotion.Count > 0 && !gogoLoco;
+        }
+
+        private static string LayerName(VRCAvatarDescriptor.AnimLayerType layer) =>
+            layer == VRCAvatarDescriptor.AnimLayerType.TPose ? "T-Pose" : layer == VRCAvatarDescriptor.AnimLayerType.IKPose ? "IK Pose" : layer.ToString();
+
+        private static string And(IReadOnlyList<string> words) =>
+            words.Count == 0 ? "" : words.Count == 1 ? words[0] : string.Join(", ", words.Take(words.Count - 1)) + " and " + words[words.Count - 1];
+
+        /// <summary>What the locomotion on <paramref name="host"/> replaces, as the frame says it: “its VRCFury Full Controller for Base and Sitting”.</summary>
+        internal static string Replaces(GameObject host)
+        {
+            var layers = new List<string>();
+            if (host != null)
+                foreach (var (component, feature, kind) in VrcFury.Features(host))
+                    if (component.gameObject == host && kind == "FullController" && ReplacesLocomotion(feature, out var locomotion, out _))
+                        layers.AddRange(locomotion.Where(l => !layers.Contains(l)));
+            return "its VRCFury Full Controller for " + (layers.Count > 0 ? And(layers) : "the locomotion");
+        }
+
+        /// <summary>
+        /// What leaving <paramref name="host"/> out of uploads would take out besides its other locomotion, said for the
+        /// frame ("its VRCFury Toggle and the object “Hat” under it"), or null when it carries only that locomotion: an
+        /// object of its own, not the avatar, with nothing under it, no other component, and Full Controllers that replace
+        /// locomotion layers only. EditorOnly leaves out a whole object with all it carries and everything under it.
+        /// </summary>
+        internal static string AlsoCarried(GameObject host, Transform root)
+        {
+            if (host == null) return null;
+            if (root != null && host.transform == root) return "everything on the avatar, since it is on the avatar itself";
+            var parts = new List<string>();
+            var vrcFury = VrcFury.Component;
+            foreach (var component in host.GetComponents<Component>())
+            {
+                // A missing script is never built.
+                if (component == null || component is Transform || component is MyAvatarLeftOut) continue;
+                if (vrcFury != null && vrcFury.IsInstanceOfType(component)) continue;
+                parts.Add("its " + ObjectNames.NicifyVariableName(component.GetType().Name));
+            }
+            foreach (var (component, feature, kind) in VrcFury.Features(host))
+            {
+                if (component.gameObject != host) continue;
+                if (kind != "FullController") { parts.Add("its VRCFury " + ObjectNames.NicifyVariableName(kind)); continue; }
+                if (!ReplacesLocomotion(feature, out _, out var others)) { parts.Add("another VRCFury Full Controller of its own"); continue; }
+                if (others.Count > 0) parts.Add("the " + And(others) + " controller" + (others.Count == 1 ? "" : "s") + " in that same Full Controller");
+            }
+            int children = host.transform.childCount;
+            if (children > 0)
+            {
+                var names = Enumerable.Range(0, Math.Min(children, 3)).Select(i => "“" + host.transform.GetChild(i).name + "”").ToList();
+                parts.Add(children == 1 ? "the object " + names[0] + " under it"
+                    : children + " objects under it (" + string.Join(", ", names) + (children > 3 ? "…" : "") + ")");
+            }
+            return parts.Count == 0 ? null : And(parts);
+        }
+
+        /// <summary>
+        /// Why <paramref name="others"/> cannot be left out of uploads without taking something else out with them (the first
+        /// that cannot, what it also carries, and what to do), or null when each is an object of its own.
+        /// </summary>
+        internal static string Shared(IReadOnlyList<GameObject> others, Transform root)
+        {
+            foreach (var other in others ?? (IReadOnlyList<GameObject>)Array.Empty<GameObject>())
+            {
+                string also = AlsoCarried(other, root);
+                if (also == null) continue;
+                return "“" + other.name + "” replaces this avatar's locomotion (" + Replaces(other) + "), but it also carries " + also +
+                       ". Leaving it out of uploads would leave all of that out too, so My Avatar does not. Move that Full Controller " +
+                       "onto an object of its own (Add Component > VRCFury on an empty object, with the same controllers), then add GoGoLoco.";
+            }
+            return null;
+        }
+
+        /// <summary>What My Avatar left out of uploads for GoGoLoco on the avatar of <paramref name="root"/>, still left out.</summary>
+        internal static List<GameObject> LeftOut(Transform root)
+        {
+            if (root == null) return new List<GameObject>();
+            return root.GetComponentsInChildren<MyAvatarLeftOut>(true)
+                .Where(m => m != null && m.madeWayFor == "GoGoLoco" && m.CompareTag("EditorOnly")).Select(m => m.gameObject).ToList();
+        }
+
+        /// <summary>What the frame says of what was left out of uploads for GoGoLoco: “LocomotionReplace” (its VRCFury Full Controller for Base).</summary>
+        internal static string Describe(IEnumerable<GameObject> leftOut) =>
+            string.Join(" and ", leftOut.Where(o => o != null).Select(o => "“" + o.name + "” (" + Replaces(o) + ")"));
 
         private static bool EditorOnly(Transform transform, Transform root)
         {
@@ -145,10 +250,14 @@ namespace Orbiters.MyAvatar.Editor.Locomotion
         /// <summary>
         /// Leaves <paramref name="others"/> out of uploads (tagged EditorOnly, recorded in the current Undo step): GoGoLoco takes
         /// their place. Each keeps a <see cref="MyAvatarLeftOut"/> mark with its own tag, which <see cref="Remove"/> gives back.
+        /// Only an object that carries nothing but that locomotion (<see cref="Shared"/>): otherwise nothing changes and the
+        /// reason is returned.
         /// </summary>
-        internal static void LeaveOut(IEnumerable<GameObject> others)
+        internal static string LeaveOut(Transform root, IReadOnlyList<GameObject> others)
         {
-            foreach (var other in others ?? Enumerable.Empty<GameObject>())
+            string shared = Shared(others, root);
+            if (shared != null) return shared;
+            foreach (var other in others ?? (IReadOnlyList<GameObject>)Array.Empty<GameObject>())
             {
                 if (other == null || other.CompareTag("EditorOnly")) continue;
                 string previous = other.tag;
@@ -161,6 +270,7 @@ namespace Orbiters.MyAvatar.Editor.Locomotion
                 mark.madeWayFor = "GoGoLoco";
                 mark.previousTag = previous;
             }
+            return null;
         }
 
         /// <summary>
@@ -183,15 +293,15 @@ namespace Orbiters.MyAvatar.Editor.Locomotion
         /// <summary>What the frame says of <see cref="OtherLocomotion"/>: before GoGoLoco goes on, or once it is on beside it (<paramref name="installed"/>).</summary>
         internal static string OtherLocomotionWarning(IReadOnlyList<GameObject> others, bool installed)
         {
-            string names = string.Join(" and ", others.Select(o => "“" + o.name + "”"));
-            string has = others.Count == 1 ? " has" : " have";
+            string described = Describe(others), names = string.Join(" and ", others.Select(o => "“" + o.name + "”"));
+            bool one = others.Count == 1;
             return installed
-                ? names + (others.Count == 1 ? " replaces" : " replace") + " this avatar's locomotion too, through VRCFury, and VRCFury builds only one: " +
-                  "every upload stops while both are on. Leave " + (others.Count == 1 ? "it" : "them") + " out of uploads to keep GoGoLoco, or remove GoGoLoco."
-                : names + has + " this avatar's own locomotion (its walking, sitting and AFK animations, through VRCFury), and VRCFury builds only " +
-                  "one: with GoGoLoco beside " + (others.Count == 1 ? "it" : "them") + ", every upload would stop. Adding GoGoLoco puts it in " +
-                  (others.Count == 1 ? "its" : "their") + " place: " + names + (others.Count == 1 ? " stays" : " stay") + " in the scene but " +
-                  (others.Count == 1 ? "is" : "are") + " left out of uploads (tagged EditorOnly), and removing GoGoLoco brings " + (others.Count == 1 ? "it" : "them") + " back.";
+                ? described + (one ? " replaces" : " replace") + " this avatar's locomotion too, and VRCFury builds only one: " +
+                  "every upload stops while both are on. Leave " + (one ? "it" : "them") + " out of uploads to keep GoGoLoco, or remove GoGoLoco."
+                : described + (one ? " is" : " are") + " this avatar's own locomotion (its walking, sitting and AFK animations), and VRCFury builds only " +
+                  "one: with GoGoLoco beside " + (one ? "it" : "them") + ", every upload would stop. Adding GoGoLoco puts it in " +
+                  (one ? "its" : "their") + " place: " + names + (one ? " stays" : " stay") + " in the scene but " +
+                  (one ? "is" : "are") + " left out of uploads (tagged EditorOnly), and removing GoGoLoco brings " + (one ? "it" : "them") + " back. Nothing else on the avatar changes.";
         }
 
         /// <summary>One of GoGoLoco's files: in its package, or from its older unitypackage (Assets/GoGo).</summary>
@@ -211,29 +321,40 @@ namespace Orbiters.MyAvatar.Editor.Locomotion
         /// Adds GoGoLoco to <paramref name="root"/> once nothing is missing (<see cref="Missing"/>; the section downloads it
         /// first). Returns a note for the user, or null.
         /// </summary>
-        internal static string Start(MyAvatar avatar, Transform root)
+        /// <param name="shown">The other locomotion the frame showed would be left out, when it showed any: if it is not what
+        /// would be left out now, nothing changes and the frame is to be looked at again.</param>
+        internal static string Start(MyAvatar avatar, Transform root, IReadOnlyCollection<GameObject> shown = null)
         {
             if (!Fits(root)) return "GoGoLoco goes on a humanoid avatar with an avatar descriptor.";
             if (Inspect(root).SetUp) return "GoGoLoco is already on this avatar.";
             var missing = Missing();
             if (missing.Count > 0) return "Download " + string.Join(" and ", missing) + " first.";
             Downloads.Forget(avatar);
-            return Apply(root);
+            return Apply(root, shown);
         }
 
-        /// <summary>Puts GoGoLoco's prefab on the avatar (one Undo step). Null when done, else why not.</summary>
-        internal static string Apply(Transform root)
+        /// <summary>
+        /// Puts GoGoLoco's prefab on the avatar (one Undo step), and leaves the avatar's other locomotion out of uploads when it
+        /// is an object of its own. Null when done, else why not, with nothing changed: the other locomotion shares its object
+        /// with other features (<see cref="Shared"/>), or it is not what <paramref name="shown"/> said.
+        /// </summary>
+        internal static string Apply(Transform root, IReadOnlyCollection<GameObject> shown = null)
         {
             string path = UsesModularAvatar ? ModularAvatarPrefab : VrcFuryPrefab;
             var prefab = AssetDatabase.LoadAssetAtPath<GameObject>(path);
             if (prefab == null) return "The installed GoGoLoco has no “" + Path.GetFileNameWithoutExtension(path) + "”: update GoGoLoco in the Creator Companion.";
             var others = OtherLocomotion(root, null);
+            string shared = Shared(others, root);
+            if (shared != null) return shared;
+            if (shown != null && !(others.Count == shown.Count && others.All(shown.Contains)))
+                return "The avatar's other locomotion changed since this was shown" + (others.Count > 0 ? ": " + Describe(others) + " would be left out of uploads now" : "") +
+                       ". Nothing was changed: look at the frame again before adding GoGoLoco.";
             Undo.IncrementCurrentGroup();
             int group = Undo.GetCurrentGroup();
             var instance = (GameObject)PrefabUtility.InstantiatePrefab(prefab, root);
             Undo.RegisterCreatedObjectUndo(instance, "Add GoGoLoco");
             // In the same Undo step: the avatar's other locomotion makes way (VRCFury would stop every upload with both).
-            LeaveOut(others);
+            LeaveOut(root, others);
             Undo.SetCurrentGroupName("Add GoGoLoco");
             Undo.CollapseUndoOperations(group);
             return null;
@@ -323,7 +444,11 @@ namespace Orbiters.MyAvatar.Editor.Locomotion
         private static string Finish(GameObject root)
         {
             string problem = !Fits(root.transform) ? "it is no longer a humanoid avatar" : Inspect(root.transform).SetUp ? null : Apply(root.transform);
-            if (problem == null) Debug.Log("[My Avatar] GoGoLoco added to " + root.name + ".");
+            if (problem == null)
+            {
+                var leftOut = LeftOut(root.transform);
+                Debug.Log("[My Avatar] GoGoLoco added to " + root.name + "." + (leftOut.Count > 0 ? " Left out of uploads in its place: " + Describe(leftOut) + "." : ""));
+            }
             return problem;
         }
     }

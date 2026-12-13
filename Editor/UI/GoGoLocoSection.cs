@@ -79,7 +79,9 @@ namespace Orbiters.MyAvatar.Editor
             report = GoGoLoco.Inspect(fits ? root.transform : null);
             string state = !fits ? "" : (report.Prefab != null ? "ours:" + report.Prefab.GetInstanceID() + ":" + GoGoLoco.Version
                 : report.Existing != null ? "other:" + report.Existing : "ready:" + GoGoLoco.Installed + ":" + GoGoLoco.UsesModularAvatar + ":" + GoGoLoco.Downloads.Waiting(avatar)) +
-                ":" + string.Join("|", report.Foreign.Signals);
+                ":" + string.Join("|", report.Foreign.Signals) +
+                // What would be left out, or was: a change there changes what the frame says and does.
+                ":" + Ids(report.OtherLocomotion) + ":" + report.Shared + ":" + Ids(report.LeftOut);
             style.display = state.Length == 0 ? DisplayStyle.None : DisplayStyle.Flex;
             if (state == shown) return;
             shown = state;
@@ -88,6 +90,9 @@ namespace Orbiters.MyAvatar.Editor
             else if (report.Existing != null) ShowOther();
             else if (fits) ShowSuggestion();
         }
+
+        private static string Ids(IEnumerable<GameObject> objects) =>
+            string.Join(",", objects.Where(o => o != null).Select(o => o.GetInstanceID() + "=" + o.name));
 
         private ToolHero Hero(string eyebrow, string eyebrowClass, string title, string subtitle, string version = null)
         {
@@ -107,11 +112,13 @@ namespace Orbiters.MyAvatar.Editor
             string with = GoGoLoco.UsesModularAvatar ? "Modular Avatar" : "VRCFury";
             bool waiting = GoGoLoco.Downloads.Waiting(avatar);
             var foreign = report.Foreign;
-            // Another locomotion VRCFury builds instead of the avatar's own (Rexouium 1.7's): GoGoLoco goes on in its place.
-            var others = foreign.Found ? new List<GameObject>() : report.OtherLocomotion;
+            // Another locomotion VRCFury builds instead of the avatar's own (Rexouium 1.7's): GoGoLoco goes on in its place,
+            // when it is an object of its own. Said beside a possible duplicate too: adding anyway would still leave it out.
+            var others = report.OtherLocomotion.ToList();
             bool replaces = others.Count > 0;
+            string shared = report.Shared;
             var frame = Hero(foreign.Found ? "GOGOLOCO SEEMS ALREADY SET UP" : replaces ? "ANOTHER LOCOMOTION ON THIS AVATAR" : "READY FOR GOGOLOCO",
-                foreign.Found || replaces ? "warning" : null, "GoGoLoco",
+                foreign.Found || replaces || report.LeftOut.Count > 0 ? "warning" : null, "GoGoLoco",
                 "Franada’s locomotion system: sit, lie down and pose anywhere, stay in place, and more from the Action Menu in VRChat. It goes on with " + with +
                 ", as GoGoLoco All; once it is on, you can switch to another version." +
                 (waiting ? " It goes on as soon as Unity has imported what was downloaded."
@@ -119,21 +126,40 @@ namespace Orbiters.MyAvatar.Editor
             Button add = null;
             add = MyAvatarEditor.PressButton(waiting ? "Downloading…" : foreign.Found ? "Add anyway" : replaces ? "Add in its place" : "Add", Press);
             add.AddToClassList(foreign.Found ? "ft-ghost" : "ft-primary");
-            add.tooltip = foreign.Found
-                ? "Add GoGoLoco from My Avatar beside the setup already on this avatar (one Undo step). Only if you know the other one is not GoGoLoco or you will remove it."
-                : replaces
-                    ? "Add GoGoLoco to this avatar and leave " + string.Join(" and ", others.Select(o => "“" + o.name + "”")) + " out of uploads (one Undo step)."
-                    : "Add GoGoLoco to this avatar (one Undo step).";
-            add.SetEnabled(!waiting);
+            add.tooltip = shared != null ? shared
+                : (foreign.Found
+                    ? "Add GoGoLoco from My Avatar beside the setup already on this avatar (one Undo step). Only if you know the other one is not GoGoLoco or you will remove it."
+                    : "Add GoGoLoco to this avatar (one Undo step).") +
+                  (replaces ? " " + string.Join(" and ", others.Select(o => "“" + o.name + "”")) + " is left out of uploads in its place." : "");
+            add.SetEnabled(!waiting && shared == null);
+            if (report.LeftOut.Count > 0)
+            {
+                // GoGoLoco went (deleted in the Hierarchy, not with Remove) and what made way for it is still left out.
+                var leftOut = report.LeftOut;
+                ToolHero.Warning(frame.Actions, GoGoLoco.Describe(leftOut) + (leftOut.Count == 1 ? " is" : " are") + " still left out of uploads from when GoGoLoco was " +
+                    "on this avatar, so it uploads without " + (leftOut.Count == 1 ? "that" : "those") + " locomotion. Bring " + (leftOut.Count == 1 ? "it" : "them") +
+                    " back, or add GoGoLoco again.", strong: true);
+                var back = MyAvatarEditor.Button("Bring it back", () =>
+                {
+                    Undo.IncrementCurrentGroup();
+                    GoGoLoco.BringBack(root != null ? root.transform : null);
+                    Undo.SetCurrentGroupName("Bring the other locomotion back into uploads");
+                    SetNote(null, false);
+                    Refresh();
+                });
+                back.AddToClassList("ft-ghost");
+                back.tooltip = "Give " + string.Join(" and ", leftOut.Select(o => "“" + o.name + "”")) + " its own tag back: uploads take it again (one Undo step).";
+                frame.Actions.Add(back);
+            }
             if (foreign.Found)
             {
                 ToolHero.DuplicateWarning(frame.Actions, DuplicateSetups.GoGoLoco, foreign, installed: false);
                 SelectOther(frame.Actions, foreign.Object);
             }
-            else if (replaces)
+            if (replaces)
             {
-                ToolHero.Warning(frame.Actions, GoGoLoco.OtherLocomotionWarning(others, installed: false), strong: false);
-                SelectOther(frame.Actions, others[0]);
+                ToolHero.Warning(frame.Actions, shared ?? GoGoLoco.OtherLocomotionWarning(others, installed: false), strong: shared != null);
+                if (!foreign.Found) SelectOther(frame.Actions, others[0]);
             }
             frame.Actions.Add(add);
 
@@ -160,11 +186,14 @@ namespace Orbiters.MyAvatar.Editor
                 // Paint the immediate response before the prefab and Undo work.
                 schedule.Execute(() =>
                 {
-                    string result = root != null ? GoGoLoco.Start(avatar, root.transform) : "The avatar is no longer open.";
-                    if (result == null && replaces)
-                        SetNote("GoGoLoco is on in place of " + string.Join(" and ", others.Where(o => o != null).Select(o => "“" + o.name + "”")) +
-                                ", which stays in the scene but is left out of uploads. Removing GoGoLoco brings it back.", false);
+                    string result = root != null ? GoGoLoco.Start(avatar, root.transform, others) : "The avatar is no longer open.";
+                    var leftOut = result == null && root != null ? GoGoLoco.LeftOut(root.transform) : new List<GameObject>();
+                    if (leftOut.Count > 0)
+                        SetNote("GoGoLoco is on in place of " + GoGoLoco.Describe(leftOut) +
+                                (leftOut.Count == 1 ? ", which stays in the scene but is" : ", which stay in the scene but are") +
+                                " left out of uploads. Nothing else changed. Removing GoGoLoco brings it back.", false);
                     else SetNote(result, result != null);
+                    shown = null;
                     add.SetEnabled(true);
                     Refresh();
                 });
@@ -176,29 +205,43 @@ namespace Orbiters.MyAvatar.Editor
             var prefab = report.Prefab;
             string version = GoGoLoco.Version;
             var foreign = report.Foreign;
-            var frame = Hero(foreign.Found ? "GOGOLOCO SET UP TWICE" : "GOGOLOCO ON", foreign.Found ? "warning" : null, report.Variant != null ? "GoGoLoco " + report.Variant.Name : "GoGoLoco",
-                "“" + prefab.name + "” is on this avatar: its menu is in the Action Menu in VRChat.", version != null ? "v" + version : null);
+            var frame = Hero(foreign.Found ? "GOGOLOCO SET UP TWICE" : "GOGOLOCO ON",
+                foreign.Found || report.OtherLocomotion.Count > 0 ? "warning" : null, report.Variant != null ? "GoGoLoco " + report.Variant.Name : "GoGoLoco",
+                "“" + prefab.name + "” is on this avatar: its menu is in the Action Menu in VRChat." +
+                (report.LeftOut.Count > 0 ? " In its place, " + GoGoLoco.Describe(report.LeftOut) + " stays in the scene and is left out of uploads; removing GoGoLoco brings it back." : ""),
+                version != null ? "v" + version : null);
             if (foreign.Found)
             {
                 ToolHero.DuplicateWarning(frame.Actions, DuplicateSetups.GoGoLoco, foreign, installed: true);
                 SelectOther(frame.Actions, foreign.Object);
             }
-            else if (report.OtherLocomotion.Count > 0)
+            if (report.OtherLocomotion.Count > 0)
             {
                 // GoGoLoco added beside it (before My Avatar knew of it): VRCFury stops every upload until one makes way.
-                var others = report.OtherLocomotion;
-                ToolHero.Warning(frame.Actions, GoGoLoco.OtherLocomotionWarning(others, installed: true), strong: true);
-                var leave = MyAvatarEditor.Button("Leave it out of uploads", () =>
+                var others = report.OtherLocomotion.ToList();
+                ToolHero.Warning(frame.Actions, report.Shared ?? GoGoLoco.OtherLocomotionWarning(others, installed: true), strong: true);
+                if (report.Shared == null)
                 {
-                    Undo.IncrementCurrentGroup();
-                    GoGoLoco.LeaveOut(others);
-                    Undo.SetCurrentGroupName("Leave the other locomotion out of uploads");
-                    Refresh();
-                });
-                leave.AddToClassList("ft-primary");
-                leave.tooltip = "Tag " + string.Join(" and ", others.Select(o => "“" + o.name + "”")) + " EditorOnly: it stays in the scene, uploads leave it out (one Undo step).";
-                frame.Actions.Add(leave);
-                SelectOther(frame.Actions, others[0]);
+                    var leave = MyAvatarEditor.Button("Leave it out of uploads", () =>
+                    {
+                        var now = root != null ? GoGoLoco.OtherLocomotion(root.transform, prefab != null ? prefab.transform : null) : new List<GameObject>();
+                        string problem = now.Count == others.Count && now.All(others.Contains) ? null
+                            : "The avatar's other locomotion changed since this was shown. Nothing was changed: look at the frame again.";
+                        if (problem == null)
+                        {
+                            Undo.IncrementCurrentGroup();
+                            problem = GoGoLoco.LeaveOut(root.transform, others);
+                            Undo.SetCurrentGroupName("Leave the other locomotion out of uploads");
+                        }
+                        SetNote(problem ?? "Left out of uploads: " + GoGoLoco.Describe(others) + ". Nothing else changed.", problem != null);
+                        shown = null;
+                        Refresh();
+                    });
+                    leave.AddToClassList("ft-primary");
+                    leave.tooltip = "Tag " + string.Join(" and ", others.Select(o => "“" + o.name + "”")) + " EditorOnly: it stays in the scene, uploads leave it out (one Undo step).";
+                    frame.Actions.Add(leave);
+                }
+                if (!foreign.Found) SelectOther(frame.Actions, others[0]);
             }
             ShowVariants(frame.Frame, prefab);
             var select = MyAvatarEditor.Button("Select", () => { Selection.activeGameObject = prefab; EditorGUIUtility.PingObject(prefab); });
