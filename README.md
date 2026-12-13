@@ -1,5 +1,16 @@
 # My Avatar
 
+## 0.11.4 — 2026-12-13
+
+- **GoGoLoco never leaves out more than the other locomotion.** Add in its place only leaves out an object that
+  carries nothing but that locomotion. When that locomotion shares its object with other features, objects or the
+  avatar itself, nothing changes and the frame says what it also carries and how to separate it.
+- The GoGoLoco frame always says what will be left out of uploads and what was left out, and nothing changes if the
+  avatar's locomotion changed since it was shown. A leftover left-out object can be brought back in one click.
+- A GoGoLoco prefab left out of uploads no longer counts as installed.
+- Outfit toggles named "FT/…" are no longer taken for a face tracking setup, and a change in a submenu updates the
+  face tracking check.
+
 ## 0.11.3 — 2026-12-12
 
 - **GoGoLoco on avatars that bring their own locomotion** through VRCFury, such as Rexouium 1.7: My Avatar now sees it,
