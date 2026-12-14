@@ -281,7 +281,7 @@ namespace Orbiters.MyAvatar.Editor.Optimization
             var materials = new HashSet<Material>();
             foreach (var renderer in root.GetComponentsInChildren<Renderer>(true)) materials.UnionWith(renderer.sharedMaterials.Where(m => m != null));
             foreach (var controller in AvatarUsage.Controllers(root))
-                foreach (var clip in controller.animationClips.Where(c => c != null))
+                foreach (var clip in OptimizationEstimate.ClipsOf(controller))
                 {
                     if (!clips.Add(clip)) continue;
                     foreach (var binding in AnimationUtility.GetObjectReferenceCurveBindings(clip))

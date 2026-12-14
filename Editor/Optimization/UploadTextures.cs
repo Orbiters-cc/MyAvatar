@@ -230,11 +230,10 @@ namespace Orbiters.MyAvatar.Editor.Optimization
         // Block-compressed formats hold whole blocks (4 x 4 texels), ASTC excepted (it pads its blocks).
         private static bool Creatable(TextureOptimization.TexturePlan change)
         {
-            var format = GraphicsFormatUtility.GetGraphicsFormat(change.format, !change.linear);
-            bool whole = change.width > 0 && change.height > 0 && (!GraphicsFormatUtility.IsCompressedFormat(format) || GraphicsFormatUtility.IsASTCFormat(format) ||
-                change.width % GraphicsFormatUtility.GetBlockWidth(format) == 0 && change.height % GraphicsFormatUtility.GetBlockHeight(format) == 0);
+            bool whole = TextureOptimization.WholeBlocks(change.format, change.width, change.height);
+            // Handled: the texture uploads as it is. The plan no longer asks for such a size; a note, not a warning.
             if (!whole && Unavailable.Add("size:" + Key(change)))
-                Debug.LogWarning("[My Avatar] Optimization: " + change.texture.name + " uploads as it is (" + change.format + " can't be " + change.width + " x " +
+                Debug.Log("[My Avatar] Optimization: " + change.texture.name + " uploads as it is (" + change.format + " can't be " + change.width + " x " +
                                  change.height + ").");
             return whole;
         }

@@ -700,6 +700,63 @@ namespace Orbiters.MyAvatar.Editor.Optimization
             }
         }
 
+        /// <summary>
+        /// The animations a controller plays, read from its layers and states without building it. Building it (its
+        /// animationClips) makes Unity check every transition and print the faults of the person's own controller
+        /// ("Transition … uses parameter … which is not compatible with condition type") into their console, from the
+        /// estimate, as if they were My Avatar's. An override controller gives its overrides and its base controller's
+        /// animations (a few more than it plays: only more shapes kept).
+        /// </summary>
+        internal static IEnumerable<AnimationClip> ClipsOf(RuntimeAnimatorController controller)
+        {
+            var clips = new HashSet<AnimationClip>();
+            var seen = new HashSet<Object>();
+            void Motion(Motion motion)
+            {
+                if (motion == null || !seen.Add(motion)) return;
+                if (motion is AnimationClip clip) clips.Add(clip);
+                else if (motion is UnityEditor.Animations.BlendTree tree)
+                    foreach (var child in tree.children) Motion(child.motion);
+            }
+            void Machine(UnityEditor.Animations.AnimatorStateMachine machine)
+            {
+                if (machine == null || !seen.Add(machine)) return;
+                foreach (var state in machine.states) Motion(state.state != null ? state.state.motion : null);
+                foreach (var child in machine.stateMachines) Machine(child.stateMachine);
+            }
+            void Controller(RuntimeAnimatorController runtime)
+            {
+                if (runtime == null || !seen.Add(runtime)) return;
+                switch (runtime)
+                {
+                    case UnityEditor.Animations.AnimatorController animator:
+                        foreach (var layer in animator.layers)
+                        {
+                            Machine(layer.stateMachine);
+                            // A synced layer plays the motions it sets on another layer's states.
+                            if (layer.syncedLayerIndex >= 0)
+                                foreach (var state in animator.layers.ElementAtOrDefault(layer.syncedLayerIndex)?.stateMachine?.states ?? Array.Empty<UnityEditor.Animations.ChildAnimatorState>())
+                                    Motion(layer.GetOverrideMotion(state.state));
+                        }
+                        break;
+                    case AnimatorOverrideController overrides:
+                        // Its base's animations, each with what replaces it (looked up one by one: no build either).
+                        Controller(overrides.runtimeAnimatorController);
+                        foreach (var original in clips.ToList())
+                        {
+                            var replaced = overrides[original];
+                            if (replaced != null) clips.Add(replaced);
+                        }
+                        break;
+                    default:
+                        clips.UnionWith(runtime.animationClips.Where(c => c != null));
+                        break;
+                }
+            }
+            Controller(controller);
+            return clips;
+        }
+
         // MCB removes the unused blendshapes of its custom base's meshes (made under Assets/MCB/) at every upload.
         private static bool McbPrunes(SkinnedMeshRenderer renderer) =>
             renderer.sharedMesh != null && AssetDatabase.GetAssetPath(renderer.sharedMesh).StartsWith("Assets/MCB/", StringComparison.Ordinal);
@@ -726,7 +783,7 @@ namespace Orbiters.MyAvatar.Editor.Optimization
                         // The animations a build tool will merge in (a full controller, a merged animator): the shapes they animate.
                         else if (property.propertyType == SerializedPropertyType.ObjectReference)
                         {
-                            if (property.objectReferenceValue is RuntimeAnimatorController controller) clips.UnionWith(controller.animationClips.Where(c => c != null));
+                            if (property.objectReferenceValue is RuntimeAnimatorController controller) clips.UnionWith(ClipsOf(controller));
                             else if (property.objectReferenceValue is AnimationClip clip) clips.Add(clip);
                         }
                     }

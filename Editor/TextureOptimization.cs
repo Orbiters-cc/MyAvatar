@@ -134,6 +134,15 @@ namespace Orbiters.MyAvatar.Editor
             return new Vector2Int(width, height);
         }
 
+        /// <summary>Whether a texture of that size can be made in that format: block-compressed formats hold whole blocks, ASTC excepted (it pads them).</summary>
+        internal static bool WholeBlocks(TextureFormat format, int width, int height)
+        {
+            if (width <= 0 || height <= 0) return false;
+            var graphics = GraphicsFormatUtility.GetGraphicsFormat(format, false);
+            return !GraphicsFormatUtility.IsCompressedFormat(graphics) || GraphicsFormatUtility.IsASTCFormat(graphics) ||
+                   width % GraphicsFormatUtility.GetBlockWidth(graphics) == 0 && height % GraphicsFormatUtility.GetBlockHeight(graphics) == 0;
+        }
+
         /// <summary>One mip level smaller, unless its larger side would go under <paramref name="min"/>.</summary>
         internal static Vector2Int Half(Vector2Int size, int min) =>
             Mathf.Max(size.x, size.y) / 2 < min ? size : new Vector2Int(Mathf.Max(1, size.x / 2), Mathf.Max(1, size.y / 2));
@@ -326,6 +335,13 @@ namespace Orbiters.MyAvatar.Editor
                     format = Crunch(format);
                     quality = state.Crunched ? state.Quality : CrunchQuality;
                 }
+            }
+            // A block format holds whole blocks (4 x 4 texels): a copy of a size it cannot have (512 x 4 halved to 256 x 2)
+            // cannot be made and would upload as it is, after the estimate had counted its saving. Its size stays instead.
+            if (!WholeBlocks(format, target.x, target.y))
+            {
+                if (!WholeBlocks(format, size.x, size.y)) return (state.Width, state.Height, state.Format, state.Quality, state.Before, false);
+                target = size;
             }
             long after = FormatBytes(format, target.x, target.y, true);
             bool change = (target != size || format != state.Format || Crunched(format) && quality != state.Quality) && after <= state.Before;
