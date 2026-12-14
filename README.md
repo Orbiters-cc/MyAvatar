@@ -1,5 +1,10 @@
 # My Avatar
 
+## 0.11.5 — 2026-12-14
+
+- The upload size estimate no longer prints errors about an avatar's own animator controllers into the console.
+- Textures too thin to compress at a smaller size keep their size in the estimate and the upload, without a warning.
+
 ## 0.11.4 — 2026-12-13
 
 - **GoGoLoco never leaves out more than the other locomotion.** Add in its place only leaves out an object that
