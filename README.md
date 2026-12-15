@@ -1,5 +1,11 @@
 # My Avatar
 
+## 0.11.6 — 2026-12-15
+
+- When a package blocks an update, My Avatar checks the latest catalog for a compatible upgrade before asking for help.
+- A stopped update in Mixer's Hierarchy can reopen its package question in the My Avatar Inspector. Cancel returns the row to Update.
+- Gallery publishing checks each setup against available package versions before creating a draft.
+
 ## 0.11.5 — 2026-12-14
 
 - The upload size estimate no longer prints errors about an avatar's own animator controllers into the console.
