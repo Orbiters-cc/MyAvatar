@@ -43,22 +43,27 @@ namespace Orbiters.MyAvatar.Editor.Gallery
             host.Add(sheet.scrim);
             host.Add(sheet);
             host.pickingMode = PickingMode.Position;
-            var start = sheet.Local(origin);
-            sheet.Place(start);
+            // The hierarchy can open the gallery and a question in the same event. Neither the
+            // host nor the card necessarily has layout yet. Never interpolate from an unmeasured
+            // rectangle: even the final frame would have NaN width, pushing Cancel off screen.
+            sheet.Place(sheet.OriginOr(new Rect(0f, 40f, 40f, 40f)));
             // Grows to the middle of what the Inspector shows, animated in code: a USS transition depends on when the
             // start style was resolved and would sometimes jump straight to the end.
-            sheet.schedule.Execute(() =>
+            sheet.RegisterCallback<GeometryChangedEvent>(Begin);
+            void Begin(GeometryChangedEvent evt)
             {
+                sheet.UnregisterCallback<GeometryChangedEvent>(Begin);
                 if (sheet.closing) return;
                 var view = sheet.Visible();
                 float w = Mathf.Min(width, view.width - 24f);
                 sheet.maxHeight = Mathf.Clamp(view.height - 40f, 220f, 680f);
                 sheet.target = new Rect(view.x + (view.width - w) / 2f, view.y + 20f, w, sheet.Fitted());
+                var start = sheet.OriginOr(new Rect(view.center.x - 20f, view.y + 40f, 40f, 40f));
                 sheet.Animate(start, 320, Easing.OutBack);
                 sheet.AddToClassList("gallery-sheet--open");
                 sheet.scrim.AddToClassList("gallery-scrim--shown");
                 sheet.Focus();
-            });
+            }
             // As tall as its content (up to the visible part of the Inspector), also when the content changes.
             sheet.Content.RegisterCallback<GeometryChangedEvent>(_ =>
             {
@@ -77,8 +82,11 @@ namespace Orbiters.MyAvatar.Editor.Gallery
             AddToClassList("gallery-sheet--closing");
             RemoveFromClassList("gallery-sheet--open");
             scrim.RemoveFromClassList("gallery-scrim--shown");
-            target = origin != null && origin.panel != null ? Local(origin) : new Rect(layout.center, Vector2.one * 40f);
-            Animate(layout, 200, Easing.InQuad);
+            if (Measured(layout))
+            {
+                target = OriginOr(new Rect(layout.center, Vector2.one * 40f));
+                Animate(layout, 200, Easing.InQuad);
+            }
             schedule.Execute(() =>
             {
                 scrim.RemoveFromHierarchy();
@@ -111,12 +119,16 @@ namespace Orbiters.MyAvatar.Editor.Gallery
             style.left = rect.x; style.top = rect.y; style.width = rect.width; style.height = rect.height;
         }
 
-        private Rect Local(VisualElement element)
+        private static bool Measured(Rect rect) => float.IsFinite(rect.x) && float.IsFinite(rect.y)
+            && float.IsFinite(rect.width) && rect.width > 0f && float.IsFinite(rect.height) && rect.height > 0f;
+
+        private Rect OriginOr(Rect fallback)
         {
-            if (element == null || element.panel == null) return new Rect(host.layout.width / 2f - 20f, 40f, 40f, 40f);
-            var world = element.worldBound;
-            var min = host.WorldToLocal(world.min);
-            return new Rect(min, world.size);
+            if (origin?.panel == null || origin.panel != host.panel) return fallback;
+            var world = origin.worldBound;
+            if (!Measured(world)) return fallback;
+            var local = new Rect(host.WorldToLocal(world.min), world.size);
+            return Measured(local) ? local : fallback;
         }
 
         // The part of the page the Inspector shows right now, in the host's coordinates.
@@ -128,7 +140,7 @@ namespace Orbiters.MyAvatar.Editor.Gallery
             var viewport = scroll.contentViewport.worldBound;
             var min = host.WorldToLocal(viewport.min);
             var visible = Rect.MinMaxRect(Mathf.Max(0f, min.x), Mathf.Max(0f, min.y), Mathf.Min(bounds.width, min.x + viewport.width), Mathf.Min(bounds.height, min.y + viewport.height));
-            return visible.height < 200f ? new Rect(0, 0, bounds.width, Mathf.Min(bounds.height, 720f)) : visible;
+            return !Measured(visible) || visible.height < 200f ? new Rect(0, 0, bounds.width, Mathf.Min(bounds.height, 720f)) : visible;
         }
     }
 

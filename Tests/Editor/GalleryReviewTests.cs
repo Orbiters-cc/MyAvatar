@@ -305,7 +305,9 @@ namespace Orbiters.MyAvatar.Editor.Tests
             string kept = SessionState.GetString(Key, null);
             try
             {
-                new GalleryCreatorDraft { name = "Hat", assetId = 4 }.Save();
+                var saved = new GalleryCreatorDraft { name = "Hat" };
+                saved.Target(4); // As in the gallery, the chosen asset belongs to this server and account.
+                saved.Save();
                 var draft = GalleryDraftChanges.ApplyJson("{\"Name\":\"Cap\",\"AssetId\":99,\"Rights\":true,\"PicturesSent\":true,\"IdempotencyKey\":\"x\",\"VARIANTS\":[{\"Label\":\"PC\",\"UploadedId\":7}]}");
                 Assert.That(draft.name, Is.EqualTo("Cap"));
                 Assert.That(draft.assetId, Is.EqualTo(4), "the asset is chosen with existingAssetId only");

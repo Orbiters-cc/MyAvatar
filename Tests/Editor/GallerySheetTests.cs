@@ -1,0 +1,52 @@
+using System.Collections;
+using NUnit.Framework;
+using Orbiters.MyAvatar.Editor.Gallery;
+using UnityEditor;
+using UnityEngine;
+using UnityEngine.TestTools;
+using UnityEngine.UIElements;
+
+namespace Orbiters.MyAvatar.Editor.Tests
+{
+    public sealed class GallerySheetTests
+    {
+        [UnityTest]
+        public IEnumerator OpeningFromTheHierarchyBeforeTheCardHasGeometryKeepsTheActionsInView()
+        {
+            foreach (var (width, requested) in new[] { (800f, 480f), (340f, 480f), (800f, 420f), (340f, 420f) })
+            {
+                var root = new VisualElement();
+                root.style.flexGrow = 1;
+                root.styleSheets.Add(GalleryUI.Sheet);
+                using var panel = new TestPanel(root, width, 800);
+                // The hierarchy opens the gallery and asks for the job in the same event.
+                var card = new VisualElement();
+                var host = GalleryUI.Box("gallery-sheet-host", root);
+                root.Add(card);
+                Assert.That(card.panel, Is.Not.Null);
+                Assert.That(card.layout.width > 0 && card.layout.height > 0, Is.False);
+                var sheet = GallerySheet.Open(host, requested == 480f ? card : null, requested);
+                GalleryUI.Text(new string('x', 240), "gallery-sheet__text", sheet.Content);
+                var actions = GalleryUI.Box("gallery-sheet__actions", sheet.Content);
+                var cancel = GalleryUI.Button("Cancel", sheet.Close);
+                actions.Add(cancel);
+                Assert.That(sheet.style.width.value.value, Is.GreaterThan(0), "the opening animation needs a measured start");
+                panel.Layout();
+                panel.Wait(0);
+                var until = EditorApplication.timeSinceStartup + 5;
+                float expected = Mathf.Min(width - 24, requested);
+                while (EditorApplication.timeSinceStartup < until && Mathf.Abs(sheet.layout.width - expected) > .5f)
+                {
+                    yield return null;
+                    panel.Layout();
+                }
+                Assert.That(sheet.layout.width, Is.EqualTo(expected).Within(.5f));
+                Assert.That(sheet.worldBound.xMin, Is.GreaterThanOrEqualTo(0));
+                Assert.That(sheet.worldBound.xMax, Is.LessThanOrEqualTo(width));
+                Assert.That(cancel.panel.Pick(cancel.worldBound.center), Is.SameAs(cancel));
+                panel.Press(cancel);
+                Assert.That(sheet.ClassListContains("gallery-sheet--closing"), Is.True);
+            }
+        }
+    }
+}
