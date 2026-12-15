@@ -151,7 +151,11 @@ namespace Orbiters.MyAvatar.Editor.Gallery
             if (scroll == null) return new Rect(0, 0, bounds.width, Mathf.Min(bounds.height, 720f));
             var viewport = scroll.contentViewport.worldBound;
             var min = host.WorldToLocal(viewport.min);
-            var visible = Rect.MinMaxRect(Mathf.Max(0f, min.x), Mathf.Max(0f, min.y), Mathf.Min(bounds.width, min.x + viewport.width), Mathf.Min(bounds.height, min.y + viewport.height));
+            // The page slides in horizontally. Its temporary translation must not reduce
+            // the final width of the sheet or leave it off-centre when the slide finishes.
+            float width = Mathf.Min(bounds.width, viewport.width);
+            float x = Mathf.Clamp(min.x, 0f, bounds.width - width);
+            var visible = Rect.MinMaxRect(x, Mathf.Max(0f, min.y), x + width, Mathf.Min(bounds.height, min.y + viewport.height));
             return !Measured(visible) || visible.height < 200f ? new Rect(0, 0, bounds.width, Mathf.Min(bounds.height, 720f)) : visible;
         }
     }

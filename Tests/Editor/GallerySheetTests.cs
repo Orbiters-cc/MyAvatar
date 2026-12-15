@@ -18,6 +18,7 @@ namespace Orbiters.MyAvatar.Editor.Tests
             using var panel = new TestPanel(inspector, 340, 800);
             var gallery = new VisualElement();
             gallery.style.height = 3200;
+            gallery.transform.position = new Vector3(28, 0, 0);
             inspector.Add(gallery);
             var host = GalleryUI.Box("gallery-sheet-host", gallery);
             panel.Layout();
@@ -33,6 +34,9 @@ namespace Orbiters.MyAvatar.Editor.Tests
                 yield return null;
                 panel.Layout();
             }
+            gallery.transform.position = Vector3.zero;
+            panel.Layout();
+            Assert.That(sheet.layout.width, Is.EqualTo(inspector.contentViewport.layout.width - 24f).Within(.5f));
             Assert.That(inspector.scrollOffset.y, Is.GreaterThan(1000));
             Assert.That(sheet.worldBound.yMin, Is.GreaterThanOrEqualTo(inspector.contentViewport.worldBound.yMin));
             Assert.That(sheet.worldBound.yMax, Is.LessThanOrEqualTo(inspector.contentViewport.worldBound.yMax));
