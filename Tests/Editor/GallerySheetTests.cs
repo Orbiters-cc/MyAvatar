@@ -11,6 +11,35 @@ namespace Orbiters.MyAvatar.Editor.Tests
     public sealed class GallerySheetTests
     {
         [UnityTest]
+        public IEnumerator OpeningFollowsTheInspectorWhenTheIncomingGalleryScrolls()
+        {
+            var inspector = new ScrollView(ScrollViewMode.Vertical);
+            inspector.styleSheets.Add(GalleryUI.Sheet);
+            using var panel = new TestPanel(inspector, 340, 800);
+            var gallery = new VisualElement();
+            gallery.style.height = 3200;
+            inspector.Add(gallery);
+            var host = GalleryUI.Box("gallery-sheet-host", gallery);
+            panel.Layout();
+            var sheet = GallerySheet.Open(host, null, 480f);
+            var cancel = GalleryUI.Button("Cancel", sheet.Close);
+            sheet.Content.Add(cancel);
+            panel.Layout();
+            // The page transition scrolls the Inspector after the sheet has its first target.
+            inspector.scrollOffset = new Vector2(0, 1800);
+            var until = EditorApplication.timeSinceStartup + 5;
+            while (EditorApplication.timeSinceStartup < until && Mathf.Abs(sheet.worldBound.yMin - inspector.contentViewport.worldBound.yMin - 20f) > .5f)
+            {
+                yield return null;
+                panel.Layout();
+            }
+            Assert.That(inspector.scrollOffset.y, Is.GreaterThan(1000));
+            Assert.That(sheet.worldBound.yMin, Is.GreaterThanOrEqualTo(inspector.contentViewport.worldBound.yMin));
+            Assert.That(sheet.worldBound.yMax, Is.LessThanOrEqualTo(inspector.contentViewport.worldBound.yMax));
+            Assert.That(cancel.panel.Pick(cancel.worldBound.center), Is.SameAs(cancel));
+        }
+
+        [UnityTest]
         public IEnumerator OpeningFromTheHierarchyBeforeTheCardHasGeometryKeepsTheActionsInView()
         {
             foreach (var (width, requested) in new[] { (800f, 480f), (340f, 480f), (800f, 420f), (340f, 420f) })

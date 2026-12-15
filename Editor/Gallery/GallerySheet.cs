@@ -54,12 +54,9 @@ namespace Orbiters.MyAvatar.Editor.Gallery
             {
                 sheet.UnregisterCallback<GeometryChangedEvent>(Begin);
                 if (sheet.closing) return;
-                var view = sheet.Visible();
-                float w = Mathf.Min(width, view.width - 24f);
-                sheet.maxHeight = Mathf.Clamp(view.height - 40f, 220f, 680f);
-                sheet.target = new Rect(view.x + (view.width - w) / 2f, view.y + 20f, w, sheet.Fitted());
+                var view = sheet.FitToViewport(width);
                 var start = sheet.OriginOr(new Rect(view.center.x - 20f, view.y + 40f, 40f, 40f));
-                sheet.Animate(start, 320, Easing.OutBack);
+                sheet.Animate(start, 320, Easing.OutBack, width);
                 sheet.AddToClassList("gallery-sheet--open");
                 sheet.scrim.AddToClassList("gallery-scrim--shown");
                 sheet.Focus();
@@ -102,11 +99,26 @@ namespace Orbiters.MyAvatar.Editor.Gallery
         private ValueAnimation<float> motion;
 
         // From a rectangle to the current target, which may still change (the content's height) while it runs.
-        private void Animate(Rect from, int milliseconds, Func<float, float> easing)
+        private void Animate(Rect from, int milliseconds, Func<float, float> easing, float openingWidth = 0f)
         {
             motion?.Stop();
             Place(from);
-            motion = experimental.animation.Start(0f, 1f, milliseconds, (_, t) => Place(Lerp(from, target, t))).Ease(easing).KeepAlive();
+            motion = experimental.animation.Start(0f, 1f, milliseconds, (_, t) =>
+            {
+                // The Inspector scrolls as the gallery replaces the previous page. The first
+                // measured viewport can be several screens away by the end of the transition.
+                if (openingWidth > 0f) FitToViewport(openingWidth);
+                Place(Lerp(from, target, t));
+            }).Ease(easing).KeepAlive();
+        }
+
+        private Rect FitToViewport(float width)
+        {
+            var view = Visible();
+            float w = Mathf.Min(width, Mathf.Max(1f, view.width - 24f));
+            maxHeight = Mathf.Clamp(view.height - 40f, 220f, 680f);
+            target = new Rect(view.center.x - w / 2f, view.y + 20f, w, Fitted());
+            return view;
         }
 
         private static Rect Lerp(Rect a, Rect b, float t) =>
