@@ -82,6 +82,8 @@ namespace Orbiters.MyAvatar.Editor
             bool waiting = job?.Waiting == true && !job.Terminal;
             bool running = job != null && !job.Terminal && !waiting;
             bool blocked = waiting && job.packages?.state == GalleryPackagePlan.Blocked;
+            string package = blocked ? job.packages.Blocker?.name ?? "Package" : null;
+            if (package?.StartsWith("Orbiters ", StringComparison.Ordinal) == true) package = package.Substring("Orbiters ".Length);
             bool packageError = waiting && job.packages?.state == GalleryPackagePlan.Failed;
             bool failed = blocked || packageError || job?.stage == GalleryJob.Failed;
             if (newer == null && !running && !waiting && !failed) return null;
@@ -89,7 +91,7 @@ namespace Orbiters.MyAvatar.Editor
             {
                 Name = name, From = from, To = running || waiting || failed ? job.version : newer,
                 Running = running, Waiting = waiting, Failed = failed,
-                Reason = blocked ? (job.packages.Blocker?.name ?? "Package") + " blocked" :
+                Reason = blocked ? package + " blocked" :
                     packageError ? "Package error" : failed ? job.failureStep == GalleryJob.Download ? "Download failed" : "Update failed" : null,
                 Status = blocked ? job.packages.Text(name) : packageError ? job.packages.error :
                     failed ? job.error : waiting ? job.questionSummary : running ? job.status : null,
