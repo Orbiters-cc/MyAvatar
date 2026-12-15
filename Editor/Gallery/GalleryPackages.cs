@@ -177,6 +177,13 @@ namespace Orbiters.MyAvatar.Editor.Gallery
     internal static class GalleryPackages
     {
 #if MYAVATAR_VPM
+        internal static List<VpmCandidate> Candidates(KnownCatalog catalog) =>
+            (catalog?.packages ?? new List<KnownPackage>()).SelectMany(p => p.versions.Select(v => new VpmCandidate
+            {
+                Id = p.id, Version = v.version, DisplayName = p.displayName, RepositoryUrl = p.repositoryUrl,
+                Dependencies = new Dictionary<string, string>(v.dependencies ?? new Dictionary<string, string>(), StringComparer.OrdinalIgnoreCase),
+            })).ToList();
+
         /// <summary>The dialog's model of a plan for <paramref name="asset"/>; <paramref name="repositoryAdded"/> tells the repositories the user has.</summary>
         internal static GalleryPackagePlan From(VpmDependencyPlan plan, string asset, Func<string, bool> repositoryAdded = null)
         {
@@ -243,6 +250,8 @@ namespace Orbiters.MyAvatar.Editor.Gallery
         // What the user can do about the package that blocks.
         internal static string Advice(GalleryPackageRow blocker, string asset)
         {
+            if (blocker.id?.StartsWith("orbiters.", StringComparison.OrdinalIgnoreCase) == true)
+                return $"No compatible version of {blocker.name} is available for {asset}. Choose Check again after the publisher updates the packages. Cancel leaves the project as it is.";
             if (blocker.kind == GalleryPackageRow.Missing)
                 return $"Add the VPM repository that offers {blocker.name} in the VRChat Creator Companion (Settings › Packages), then choose Check again.";
             if (blocker.from != null && !blocker.id.StartsWith("com.vrchat.", StringComparison.OrdinalIgnoreCase))

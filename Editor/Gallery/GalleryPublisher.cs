@@ -116,6 +116,24 @@ namespace Orbiters.MyAvatar.Editor.Gallery
             bool published = false;
             try
             {
+                // Editor, MCP and batch publishing share this entry. Check before creating even a draft.
+                if (draft.variants.Any(variant => variant.report.dependencies.Count > 0))
+                {
+                    progress("Checking package versions…");
+#if MYAVATAR_VPM
+                    var feed = GalleryPackages.Candidates(await GalleryApi.FreshDependenciesAsync(cancellation));
+                    Same();
+                    foreach (var variant in draft.variants)
+                    {
+                        var requirements = variant.report.dependencies.Select(d => new Toolkit.Editor.Vpm.VpmDependencyPlan.Requirement(
+                            d.id, d.range, draft.name + " " + variant.Label)).ToList();
+                        await Task.Run(() => Toolkit.Editor.Vpm.VpmReleaseCheck.Validate(feed, requirements), cancellation);
+                    }
+                    Same();
+#else
+                    throw new InvalidOperationException("Install the VRChat Package Resolver to check dependencies before publishing.");
+#endif
+                }
                 if (draft.assetId <= 0)
                 {
                     progress("Creating " + draft.name + "…");

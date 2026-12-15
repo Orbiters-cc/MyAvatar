@@ -47,6 +47,9 @@ namespace Orbiters.MyAvatar.Editor.Gallery
 
         internal static Task<GalleryBases> BasesAsync(CancellationToken cancellation) => Send<GalleryBases>(Url("bases"), cancellation: cancellation);
 
+        internal static Task<KnownCatalog> FreshDependenciesAsync(CancellationToken cancellation) =>
+            Send<KnownCatalog>(Url("known-dependencies?refresh=orbiters"), cancellation: cancellation);
+
         internal static Task<KnownCatalog> KnownDependenciesAsync(CancellationToken cancellation) => Send<KnownCatalog>(Url("known-dependencies"), cancellation: cancellation);
 
         internal static Task<PurchaseStart> StartPurchaseAsync(int assetId, string provider) =>

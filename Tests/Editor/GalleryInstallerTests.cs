@@ -49,6 +49,7 @@ namespace Orbiters.MyAvatar.Editor.Tests
             known = GalleryInstaller.KnownDependencies;
             trustedNow = GalleryInstaller.CreatorTrustedNow;
             GalleryInstaller.KnownDependencies = _ => Task.FromResult(new KnownCatalog());
+            GalleryInstaller.RefreshDependencies = GalleryInstaller.KnownDependencies;
             GalleryInstaller.CreatorTrustedNow = (job, cancellation) => Task.FromResult<bool?>(true);
         }
 
@@ -56,6 +57,7 @@ namespace Orbiters.MyAvatar.Editor.Tests
         {
             GalleryInstaller.Download = download;
             GalleryInstaller.KnownDependencies = known;
+            GalleryInstaller.RefreshDependencies = GalleryApi.FreshDependenciesAsync;
             GalleryInstaller.CreatorTrustedNow = trustedNow;
             LibraryStore.Override = null;
             foreach (var go in owned) if (go) { Undo.ClearUndo(go); UnityEngine.Object.DestroyImmediate(go); }
@@ -200,6 +202,47 @@ namespace Orbiters.MyAvatar.Editor.Tests
             GalleryInstaller.Answer(Job(job.id), false);
             Assert.That(UnityPackageFiles.FileHash(path), Is.EqualTo(before), "Cancel keeps the project's file.");
             Assert.That(avatar.GetComponentsInChildren<OrbitersAttachment>(true), Is.Empty);
+        }
+
+        [Test] public void HierarchyUpdateDistinguishesAQuestionFromWorkAndNeverDuplicatesIt()
+        {
+            int starts = 0, details = 0;
+            var job = new GalleryJob { id = Guid.NewGuid().ToString("N"), assetName = "N4N0", version = "1.0.31", stage = GalleryJob.Dependencies };
+            AvatarObjectUpdate State() => MyAvatarObjectTool.UpdateState(job.assetName, "1.0.28", job.version, job, () => starts++, () => details++);
+            Assert.IsTrue(State().Running);
+            int changes = 0;
+            void Changed() => changes++;
+            AvatarObjectTools.Changed += Changed;
+            try
+            {
+                GalleryJournal.Save(job);
+                changes = 0;
+                job.waiting = GalleryInstaller.PackagesQuestion;
+                job.packages = new GalleryPackagePlan { state = GalleryPackagePlan.Blocked, rows = {
+                    new GalleryPackageRow { name = "Orbiters Toolkit", id = "orbiters.toolkit", kind = GalleryPackageRow.Blocked, why = "Needs >=0.5.22" } } };
+                GalleryJournal.Save(job);
+                Assert.That(changes, Is.GreaterThan(0), "the question is still in the dependencies stage");
+                var blocked = State();
+                Assert.IsTrue(blocked.Failed && blocked.Waiting && !blocked.Running);
+                StringAssert.Contains("Toolkit", blocked.Reason);
+                StringAssert.Contains("0.5.22", blocked.Status);
+                blocked.Start();
+                Assert.AreEqual(1, details);
+                Assert.AreEqual(0, starts);
+                job.packages.state = GalleryPackagePlan.Review;
+                Assert.IsTrue(State().Waiting && !State().Failed && !State().Running);
+                job.packages.state = GalleryPackagePlan.Failed;
+                job.packages.error = "Timed out";
+                Assert.AreEqual("Timed out", State().Status);
+                GalleryInstaller.Answer(job, false);
+                Assert.IsFalse(State().Waiting || State().Failed || State().Running);
+                job.stage = GalleryJob.Failed; job.failureStep = GalleryJob.Download; job.error = "Offline";
+                Assert.AreEqual("Download failed", State().Reason);
+                Assert.AreEqual("Offline", State().Status);
+                State().Start();
+                Assert.AreEqual(1, starts);
+            }
+            finally { AvatarObjectTools.Changed -= Changed; }
         }
 
         [Test] public void RetryImportsAgainUntilTheImportFinished()

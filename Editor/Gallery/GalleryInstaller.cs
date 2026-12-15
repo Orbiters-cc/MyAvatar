@@ -28,6 +28,7 @@ namespace Orbiters.MyAvatar.Editor.Gallery
         private static readonly Dictionary<string, CancellationTokenSource> Cancellations = new Dictionary<string, CancellationTokenSource>();
 
         /// <summary>Replaced in tests: the server's dependency catalog and the download.</summary>
+        internal static Func<CancellationToken, Task<KnownCatalog>> RefreshDependencies = GalleryApi.FreshDependenciesAsync;
         internal static Func<CancellationToken, Task<KnownCatalog>> KnownDependencies = GalleryApi.KnownDependenciesAsync;
         internal static Func<GalleryJob, string, Toolkit.Editor.Net.OrbitersTransfer.Progress, CancellationToken, Task<Toolkit.Editor.Net.OrbitersTransfer.Result>> Download =
             (job, path, progress, cancellation) => GalleryApi.DownloadAsync(job.assetId, job.variantId, path, job.sha256, job.sizeBytes, progress, cancellation);
@@ -394,12 +395,13 @@ namespace Orbiters.MyAvatar.Editor.Gallery
         internal static Func<GalleryJob, CancellationToken, Task<VpmDependencyPlan>> PlanPackages = async (job, cancellation) =>
         {
             var catalog = await KnownDependencies(cancellation);
-            var candidates = (catalog?.packages ?? new List<KnownPackage>()).SelectMany(p => p.versions.Select(v => new VpmCandidate
-            {
-                Id = p.id, Version = v.version, DisplayName = p.displayName, RepositoryUrl = p.repositoryUrl,
-                Dependencies = new Dictionary<string, string>(v.dependencies ?? new Dictionary<string, string>(), StringComparer.OrdinalIgnoreCase),
-            })).ToList();
-            return await VpmApprovalPlanner.PlanAsync(job.dependencies.Select(d => new VpmDependencyPlan.Requirement(d.id, d.range, job.assetName)), candidates, cancellation);
+            var needs = job.dependencies.Select(d => new VpmDependencyPlan.Requirement(d.id, d.range, job.assetName)).ToList();
+            var plan = await VpmApprovalPlanner.PlanAsync(needs, GalleryPackages.Candidates(catalog), cancellation);
+            if (plan.Blocker?.Id?.StartsWith("orbiters.", StringComparison.OrdinalIgnoreCase) != true) return plan;
+            // A gallery release can arrive between catalog checks. Ask the same server to refresh
+            // its approved source once, preserving supported ranges and repository approval.
+            var fresh = await RefreshDependencies(cancellation);
+            return await VpmApprovalPlanner.PlanAsync(needs, GalleryPackages.Candidates(fresh), cancellation);
         };
         /// <summary>Replaced in tests: applies an approved plan (without reloading), reporting each step.</summary>
         internal static Func<VpmDependencyPlan, Action<VpmApplyProgress>, Task<VpmDependencyInstallResult>> ApplyPackages =

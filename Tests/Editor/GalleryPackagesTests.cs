@@ -65,6 +65,23 @@ namespace Orbiters.MyAvatar.Editor.Tests
     {
         private static GalleryPackagePlan Model(VpmDependencyPlan plan) => GalleryPackages.From(plan, "N4N0", _ => false);
 
+        [Test] public void ANewToolkitInTheListingChangesTheBlockerToAnUpgrade()
+        {
+            const string toolkit = "orbiters.toolkit";
+            var feed = new TestVpmCatalog().Add(toolkit, "Orbiters Toolkit", "0.5.20");
+            feed.installed[toolkit] = "0.5.20";
+            var needs = new[] { new VpmDependencyPlan.Requirement(toolkit, ">=0.5.21", "N4N0") };
+            var blocked = Model(VpmDependencyPlan.ResolveForApproval(needs, feed));
+            Assert.AreEqual(GalleryPackagePlan.Blocked, blocked.state);
+            Assert.AreEqual("Check again", blocked.Primary);
+            StringAssert.DoesNotContain("remove", blocked.advice);
+            feed.Add(toolkit, "Orbiters Toolkit", "0.5.21");
+            var available = Model(VpmDependencyPlan.ResolveForApproval(needs, feed));
+            Assert.AreEqual(GalleryPackagePlan.Review, available.state);
+            Assert.AreEqual("Update packages and continue", available.Primary);
+            Assert.AreEqual("0.5.21", available.Changes.Single().to);
+        }
+
         [Test] public void TheSampleProjectsPlanListsEveryPackageWithItsVersionsAndWhy()
         {
             var model = Model(TestVpmCatalog.SamplePlan());
