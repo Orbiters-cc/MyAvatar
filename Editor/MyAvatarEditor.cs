@@ -189,6 +189,13 @@ namespace Orbiters.MyAvatar.Editor
         // The open page survives the Inspector being rebuilt (selecting something else, then the avatar again).
         private string PageKey => "Orbiters.MyAvatar.GalleryOpen." + (avatar ? GlobalObjectId.GetGlobalObjectIdSlow(avatar).ToString() : "");
         private Gallery.AssetGalleryPage GalleryPage() => new Gallery.AssetGalleryPage(avatar, CloseGallery, () => Gallery.GalleryCreatorWindow.Open(avatar));
+        internal void ShowUpdateQuestion(Gallery.GalleryJob job)
+        {
+            if (!job.Waiting || job.Terminal) return;
+            if (!(page is Gallery.AssetGalleryPage)) OpenGallery();
+            ((Gallery.AssetGalleryPage)page).ShowQuestion(job);
+        }
+
         private void OpenGallery() { SessionState.SetBool(PageKey, true); ShowPage(GalleryPage()); }
         private void CloseGallery() { SessionState.EraseBool(PageKey); ShowPage(null); }
 

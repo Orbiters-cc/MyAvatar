@@ -75,6 +75,7 @@ namespace Orbiters.MyAvatar.Editor.Gallery
         internal static GalleryJob Start(MyAvatar avatar, GalleryAsset offered, OrbitersAttachment.GalleryReceipt installed)
         {
             var job = Job(avatar, installed);
+            if (job != null && !job.Terminal) return job;
             if (job != null && job.stage == GalleryJob.Failed)
             {
                 GalleryInstaller.Retry(job);

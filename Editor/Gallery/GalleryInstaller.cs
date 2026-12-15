@@ -239,6 +239,7 @@ namespace Orbiters.MyAvatar.Editor.Gallery
 
         internal static void Fail(GalleryJob job, string error)
         {
+            job.failureStep = job.stage;
             job.error = error;
             // Shown on the item's card, not logged; diagnostics get it without the names it holds (the item's, the avatar's,
             // the creator's, the setup's and the objects placed).

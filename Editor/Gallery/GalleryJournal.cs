@@ -56,7 +56,7 @@ namespace Orbiters.MyAvatar.Editor.Gallery
         public List<string> placed = new List<string>();
         /// <summary>The installation this one updates: its objects are removed once the new ones are in place.</summary>
         public string updateOf;
-        public string error, status;
+        public string error, status, failureStep;
         public float progress;
         public long createdAt, updatedAt;
 

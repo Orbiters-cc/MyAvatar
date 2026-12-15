@@ -13,7 +13,7 @@
     "com.unity.nuget.newtonsoft-json": "3.2.1"
   },
   "vpmDependencies": {
-    "orbiters.toolkit": ">=0.5.12 <0.6.0",
+    "orbiters.toolkit": ">=0.5.22 <0.6.0",
     "com.vrchat.avatars": ">=3.7.0 <4.0.0"
   },
   "orbiters": {

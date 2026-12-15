@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using Orbiters.MyAvatar.Editor.Gallery;
 using Orbiters.Toolkit.Editor;
 using Orbiters.Toolkit.VRChat;
 using UnityEditor;
@@ -46,8 +47,12 @@ namespace Orbiters.MyAvatar.Editor
             Gallery.GalleryUpdates.Read += AvatarObjectTools.NotifyChanged;
             Gallery.GalleryJournal.Changed += job =>
             {
-                if (job == null || (JobSteps.TryGetValue(job.id, out var step) && step == job.stage)) return;
-                JobSteps[job.id] = job.stage;
+                if (job == null) return;
+                // Asking, checking again and failing can all happen within the dependencies step.
+                string state = job.stage + "|" + job.waiting + "|" + job.packages?.state + "|" + job.packages?.Blocker?.id + "|" + job.packages?.error;
+                if (job.Terminal || !GalleryJournal.All.Contains(job)) JobSteps.Remove(job.id);
+                else if (JobSteps.TryGetValue(job.id, out var step) && step == state) return;
+                else JobSteps[job.id] = state;
                 AvatarObjectTools.NotifyChanged();
             };
             AssemblyReloadEvents.beforeAssemblyReload += () => GiveUp(Waiting.ToList(), "scripts reloaded before an Inspector showed the avatar");
@@ -61,15 +66,34 @@ namespace Orbiters.MyAvatar.Editor
             var avatar = go.GetComponentInParent<MyAvatar>(true);
             if (!avatar || EditorUtility.IsPersistent(avatar)) return null;
             var job = Gallery.GalleryUpdates.Job(avatar, installed);
-            bool running = job != null && !job.Terminal, failed = job != null && job.stage == Gallery.GalleryJob.Failed;
-            var offered = Gallery.GalleryUpdates.Known(avatar, installed.assetId);
-            string newer = Gallery.GalleryUI.Newer(offered, installed);
-            if (newer == null && !running && !failed) return null;
+            var offered = GalleryUpdates.Known(avatar, installed.assetId);
+            return UpdateState(attachment.DisplayName, installed.version, GalleryUI.Newer(offered, installed), job,
+                () => GalleryUpdates.Start(avatar, offered, installed),
+                () => ShowQuestion(avatar, job));
+        }
+
+        internal static void ShowQuestion(MyAvatar avatar, GalleryJob job)
+        {
+            Ask(avatar, "An update", "open its details again", editor => editor.ShowUpdateQuestion(job));
+        }
+
+        internal static AvatarObjectUpdate UpdateState(string name, string from, string newer, GalleryJob job, Action start, Action details)
+        {
+            bool waiting = job?.Waiting == true && !job.Terminal;
+            bool running = job != null && !job.Terminal && !waiting;
+            bool blocked = waiting && job.packages?.state == GalleryPackagePlan.Blocked;
+            bool packageError = waiting && job.packages?.state == GalleryPackagePlan.Failed;
+            bool failed = blocked || packageError || job?.stage == GalleryJob.Failed;
+            if (newer == null && !running && !waiting && !failed) return null;
             return new AvatarObjectUpdate
             {
-                Name = attachment.DisplayName, From = installed.version, To = newer ?? job.version,
-                Running = running, Failed = failed, Status = running ? job.status : failed ? job.error : null,
-                Start = () => Gallery.GalleryUpdates.Start(avatar, offered, installed),
+                Name = name, From = from, To = running || waiting || failed ? job.version : newer,
+                Running = running, Waiting = waiting, Failed = failed,
+                Reason = blocked ? (job.packages.Blocker?.name ?? "Package") + " blocked" :
+                    packageError ? "Package error" : failed ? job.failureStep == GalleryJob.Download ? "Download failed" : "Update failed" : null,
+                Status = blocked ? job.packages.Text(name) : packageError ? job.packages.error :
+                    failed ? job.error : waiting ? job.questionSummary : running ? job.status : null,
+                Start = waiting ? details : start,
             };
         }
 

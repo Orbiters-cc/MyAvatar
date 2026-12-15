@@ -394,6 +394,14 @@ namespace Orbiters.MyAvatar.Editor.Gallery
         private GallerySheet packagesSheet;
         private string packagesJob;
 
+        // A hierarchy update can be waiting even if the current filter hides its card.
+        internal void ShowQuestion(GalleryJob job)
+        {
+            if (!job.Waiting || job.Terminal || job.avatar != GalleryInstaller.AvatarId(avatar)) return;
+            cards.TryGetValue(job.assetId, out var card);
+            OpenQuestion(card, job);
+        }
+
         private void OpenQuestion(GalleryCard card, GalleryJob job)
         {
             if (job == null) return;

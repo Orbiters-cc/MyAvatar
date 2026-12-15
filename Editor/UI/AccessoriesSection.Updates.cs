@@ -23,6 +23,14 @@ namespace Orbiters.MyAvatar.Editor
             {
                 if (job != null && job.updateOf == installed.installId && !job.Terminal)
                 {
+                    if (job.Waiting)
+                    {
+                        button.text = job.packages?.state == GalleryPackagePlan.Blocked ? "Blocked" :
+                            job.packages?.state == GalleryPackagePlan.Failed ? "Package error" : "Review";
+                        button.tooltip = job.questionSummary;
+                        button.SetEnabled(true); button.style.display = DisplayStyle.Flex;
+                        return;
+                    }
                     button.text = "Updating…"; button.tooltip = job.status; button.SetEnabled(false); button.style.display = DisplayStyle.Flex;
                     return;
                 }
@@ -41,6 +49,8 @@ namespace Orbiters.MyAvatar.Editor
 
             click = () =>
             {
+                var current = Current();
+                if (current?.Waiting == true) { MyAvatarObjectTool.ShowQuestion(avatar, current); return; }
                 // Seen at once; the installation runs in the background and replaces this row when it is done.
                 button.text = "Updating…"; button.SetEnabled(false);
                 Show(GalleryUpdates.Start(avatar, offered, installed) ?? Current());
