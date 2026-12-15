@@ -1,5 +1,9 @@
 # My Avatar
 
+## 0.11.7 — 2026-12-15
+
+- Package questions opened from the Hierarchy now fit the Inspector. Cancel and the other actions stay within reach, even when the gallery is still loading.
+
 ## 0.11.6 — 2026-12-15
 
 - When a package blocks an update, My Avatar checks the latest catalog for a compatible upgrade before asking for help.
