@@ -528,7 +528,11 @@ namespace Orbiters.MyAvatar.Editor
             try { item = Apply(root, null, prefab); }
             catch (Exception ex)
             {
-                notes.Add(new MyAvatar.AccessoryNote { text = "VRCLens was not set up: " + ex.Message, warning = true, vrcFury = !VrcFury.Installed });
+                notes.Add(new MyAvatar.AccessoryNote
+                {
+                    text = "VRCLens was not set up: " + ex.Message, warning = true, vrcFury = !VrcFury.Installed,
+                    reason = VrcFury.Installed ? AccessoryNoteReason.VrcLensFailed : AccessoryNoteReason.VrcLensMissingVrcFury,
+                });
                 AccessoryService.Status(avatar, "VRCLens was not set up: " + ex.Message, true, notes);
                 MyAvatarIssueReporter.Reporter.Shown("VRCLens: it was not set up.", exception: ex);
                 return;

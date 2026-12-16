@@ -50,6 +50,8 @@ namespace Orbiters.MyAvatar
             public UnityEngine.Object target, accessory;
             public string text, duplicate;
             public bool warning, modularAvatar, vrcFury;
+            /// <summary>Safe fixed reason behind a warning note (for diagnostics; never free-form text or names).</summary>
+            public AccessoryNoteReason reason;
             /// <summary>The accessory's armature was fitted to the avatar's (made for another body): offers to cancel it.</summary>
             public bool armatureFit;
             /// <summary>
@@ -65,6 +67,28 @@ namespace Orbiters.MyAvatar
             /// <summary>The refit has spots a creator could fit better by hand.</summary>
             public bool fitRough;
         }
+    }
+
+    /// <summary>Fixed diagnostic category for an <see cref="MyAvatar.AccessoryNote"/> warning (never free-form text or names).</summary>
+    public enum AccessoryNoteReason
+    {
+        None = 0,
+        DropRefused = 1,
+        SourceFile = 2,
+        DropNote = 3,
+        SetupScene = 4,
+        InstallFailed = 5,
+        EmptyItem = 6,
+        ManualSetup = 7,
+        ModularAvatar = 8,
+        MaterialRepairFailed = 9,
+        AiUnavailable = 10,
+        AiSetup = 11,
+        VrcLensFailed = 12,
+        VrcLensMissingVrcFury = 13,
+        ArmatureFitMoved = 14,
+        FitFailed = 15,
+        FitRough = 16,
     }
 
     /// <summary>How much of the Optimization card runs when the avatar uploads.</summary>

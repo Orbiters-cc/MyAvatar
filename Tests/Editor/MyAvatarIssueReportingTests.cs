@@ -98,6 +98,86 @@ namespace Orbiters.MyAvatar.Editor.Tests
             Assert.AreEqual("Accessories: the status shows a warning; 3 notes, 2 new warnings (fit failed, duplicate)", line);
         }
 
+        [Test]
+        public void ExplicitWarningReasonsAvoidOtherAndNeverLeakPrivateText()
+        {
+            var notes = new System.Collections.Generic.List<MyAvatar.AccessoryNote>
+            {
+                new MyAvatar.AccessoryNote { text = "Private Jacket on Secret Avatar needs manual bone link.", warning = true, reason = AccessoryNoteReason.ManualSetup },
+                new MyAvatar.AccessoryNote { text = "Orbiters AI unavailable for Secret Avatar: timeout", warning = true, reason = AccessoryNoteReason.AiUnavailable },
+            };
+            string line = AccessoryService.DiagnosticsLine(true, notes, notes);
+            Assert.AreEqual("Accessories: the status shows a warning; 2 notes, 2 new warnings (manual_setup, ai_unavailable)", line);
+            StringAssert.DoesNotContain("other", line);
+            StringAssert.DoesNotContain("Private", line);
+            StringAssert.DoesNotContain("Jacket", line);
+            StringAssert.DoesNotContain("Secret", line);
+        }
+
+        [Test]
+        public void EveryExplicitAccessoryNoteReasonMapsAwayFromOther()
+        {
+            foreach (AccessoryNoteReason reason in System.Enum.GetValues(typeof(AccessoryNoteReason)))
+            {
+                if (reason == AccessoryNoteReason.None) continue;
+                var note = new MyAvatar.AccessoryNote
+                {
+                    text = "SensitiveAssetName on SensitiveAvatarName",
+                    warning = true,
+                    reason = reason,
+                };
+                string kind = AccessoryService.NoteKind(note);
+                Assert.IsFalse(string.IsNullOrEmpty(kind), reason.ToString());
+                Assert.AreNotEqual("other", kind, reason + " must not classify as other.");
+                StringAssert.DoesNotContain("Sensitive", kind);
+            }
+        }
+
+        [Test]
+        public void UnchangedStatusWithNewWarningReportsOnlyTheNewReasonAndDeduplicatesRepeatShows()
+        {
+            var go = new GameObject("AvatarForDiagnosticsTest");
+            try
+            {
+                var avatar = go.AddComponent<MyAvatar>();
+                var first = new MyAvatar.AccessoryNote
+                {
+                    text = "Commission Cape has a manual setup step.",
+                    warning = true,
+                    reason = AccessoryNoteReason.ManualSetup,
+                };
+                string firstLine = AccessoryService.DiagnosticsForStatusChange(avatar, "Cape added with a note", true, new System.Collections.Generic.List<MyAvatar.AccessoryNote> { first });
+                Assert.AreEqual("Accessories: the status shows a warning; 1 notes, 1 new warning (manual_setup)", firstLine);
+
+                avatar.accessoryStatus = "Cape added with a note";
+                avatar.accessoryWarning = true;
+                avatar.accessoryNotes = new System.Collections.Generic.List<MyAvatar.AccessoryNote> { first };
+
+                // Calling again with the already-shown warning (same ref or same text) produces no duplicate report.
+                Assert.IsNull(AccessoryService.DiagnosticsForStatusChange(avatar, avatar.accessoryStatus, true,
+                    new System.Collections.Generic.List<MyAvatar.AccessoryNote> { first }));
+                Assert.IsNull(AccessoryService.DiagnosticsForStatusChange(avatar, avatar.accessoryStatus, true,
+                    new System.Collections.Generic.List<MyAvatar.AccessoryNote> { new MyAvatar.AccessoryNote { text = first.text, warning = true, reason = AccessoryNoteReason.ManualSetup } }));
+
+                // Adding a new warning while keeping the same status reports unchanged status + only the new reason.
+                var second = new MyAvatar.AccessoryNote
+                {
+                    text = "Configure Commission Cape physics by hand.",
+                    warning = true,
+                    reason = AccessoryNoteReason.AiSetup,
+                };
+                string secondLine = AccessoryService.DiagnosticsForStatusChange(avatar, avatar.accessoryStatus, true,
+                    new System.Collections.Generic.List<MyAvatar.AccessoryNote> { first, second });
+                Assert.AreEqual("Accessories: the status is unchanged; 2 notes, 1 new warning (ai_setup)", secondLine);
+                StringAssert.DoesNotContain("Commission", secondLine);
+                StringAssert.DoesNotContain("Cape", secondLine);
+            }
+            finally
+            {
+                Object.DestroyImmediate(go);
+            }
+        }
+
         // A gallery install's error names the item, the avatar and what it placed: diagnostics get it without them.
         [Test]
         public void GalleryErrorsReachDiagnosticsWithoutTheirNames()

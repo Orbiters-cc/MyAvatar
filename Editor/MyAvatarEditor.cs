@@ -103,8 +103,9 @@ namespace Orbiters.MyAvatar.Editor
             undo.tooltip = "Restore the materials from before this texture set. Click again to redo.";
             save = Button("Save", () => _ = Run(async () => {
                 SetNote("Saving…", false);
-                note = await TextureChanges.SaveAsync(avatar); noteWarning = false;
-                saved = true;
+                var result = await TextureChanges.SaveAsync(avatar);
+                note = result.Message; noteWarning = result.Warning;
+                if (result.Saved) saved = true;
             }, false));
             save.tooltip = TextureChanges.Commits ? "Save the scene and generated assets, and record a “texture change” checkpoint in Mixer Git. Nothing is pushed."
                 : "Save the scene and the generated textures and materials. Install Mixer Git to also record a local checkpoint.";

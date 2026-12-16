@@ -59,7 +59,7 @@ namespace Orbiters.MyAvatar.Editor.Expressions
         [NonSerialized] private bool holding;
 
         /// <summary>Writes the avatar's scene and assets to disk (with Mixer Git, a checkpoint too). Tests write without one.</summary>
-        internal static Func<UnityEngine.SceneManagement.Scene, MyAvatar, string, IEnumerable<string>, System.Threading.Tasks.Task<string>> DiskWriter = TextureChanges.SaveAsync;
+        internal static Func<UnityEngine.SceneManagement.Scene, MyAvatar, string, IEnumerable<string>, System.Threading.Tasks.Task<string>> DiskWriter = TextureChanges.SaveMessageAsync;
         // What the menu was built from (files), whether menu changes now run after the saved ones, the Changed count raised.
         [NonSerialized] private string builtAssets;
         [NonSerialized] private bool outrun;

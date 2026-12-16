@@ -374,40 +374,141 @@ namespace Orbiters.MyAvatar.Editor
         internal const bool Commits = false;
 #endif
 
-        internal static Task<string> SaveAsync(MyAvatar avatar) => SaveAsync(avatar.gameObject.scene, avatar, "texture change", null);
+        internal enum SaveStage
+        {
+            Saved,
+            UnsavedSceneCancelled,
+            SaveSceneFailed,
+            GitCheckpointFailed,
+        }
+
+        internal sealed class SaveResult
+        {
+            public bool Saved { get; set; }
+            public bool Warning { get; set; }
+            public string Message { get; set; }
+            /// <summary>Safe fixed stage token: "saved", "unsaved_scene_cancelled", "save_scene_failed", "git_checkpoint_failed".</summary>
+            public string Stage { get; set; }
+            public SaveStage Kind { get; set; }
+        }
+
+        /// <summary>Prompts for a scene path inside Assets when saving an unsaved scene; replaced in tests.</summary>
+        internal static Func<string, string, string> PromptSaveScenePath = (title, defaultName) =>
+            EditorUtility.SaveFilePanelInProject(title, defaultName, "unity", "Choose where to save this avatar scene inside Assets.");
+        /// <summary>Saves the scene (optionally to a new Assets path); replaced in tests.</summary>
+        internal static Func<UnityEngine.SceneManagement.Scene, string, bool> SaveSceneToPath = (scene, path) =>
+            string.IsNullOrEmpty(path) ? EditorSceneManager.SaveScene(scene) : EditorSceneManager.SaveScene(scene, path);
+        /// <summary>Flushes dirty project assets; replaced in tests.</summary>
+        internal static Action SaveProjectAssets = AssetDatabase.SaveAssets;
+        /// <summary>Optional Git checkpoint hook for tests; null uses the default Mixer Git path when compiled in.</summary>
+        internal static Func<HashSet<string>, string, string, Task<SaveResult>> CommitCheckpoint;
+
+        internal static Task<SaveResult> SaveAsync(MyAvatar avatar) => SaveAsync(avatar ? avatar.gameObject.scene : default, avatar, "texture change", null);
+
+        internal static async Task<string> SaveMessageAsync(UnityEngine.SceneManagement.Scene scene, MyAvatar avatar, string checkpoint, IEnumerable<string> touched)
+        {
+            var result = await SaveAsync(scene, avatar, checkpoint, touched);
+            if (!result.Saved) throw new InvalidOperationException(result.Message);
+            return result.Message;
+        }
 
         /// <summary>
         /// Saves the modified assets and <paramref name="scene"/>; with Mixer Git, also records a local checkpoint named
         /// <paramref name="checkpoint"/> holding the scene, My Avatar's files for <paramref name="avatar"/> (when given) and
-        /// the <paramref name="touched"/> assets.
+        /// the <paramref name="touched"/> assets. Handles unsaved scenes via Save As and returns a clean result instead of
+        /// throwing on cancellation or refusal.
         /// </summary>
-        internal static Task<string> SaveAsync(UnityEngine.SceneManagement.Scene scene, MyAvatar avatar, string checkpoint, IEnumerable<string> touched)
+        internal static Task<SaveResult> SaveAsync(UnityEngine.SceneManagement.Scene scene, MyAvatar avatar, string checkpoint, IEnumerable<string> touched)
         {
-            if (string.IsNullOrEmpty(scene.path)) throw new InvalidOperationException("Save this scene in Assets first, then click Save.");
-            AssetDatabase.SaveAssets();
-            if (!EditorSceneManager.SaveScene(scene)) throw new InvalidOperationException("The avatar scene could not be saved.");
+            if (!scene.IsValid())
+            {
+                MyAvatarIssueReporter.Reporter.Event("Texture save: save_scene_failed");
+                return Task.FromResult(new SaveResult
+                {
+                    Saved = false, Warning = true, Kind = SaveStage.SaveSceneFailed, Stage = "save_scene_failed",
+                    Message = "No valid avatar scene is open to save.",
+                });
+            }
+
+            string targetPath = null;
+            if (string.IsNullOrEmpty(scene.path))
+            {
+                string defaultName = SafeName(avatar ? avatar.name : (!string.IsNullOrEmpty(scene.name) ? scene.name : "Avatar"));
+                if (string.IsNullOrWhiteSpace(defaultName)) defaultName = "Avatar";
+                string chosen = PromptSaveScenePath != null ? PromptSaveScenePath("Save Avatar Scene", defaultName) : null;
+                if (string.IsNullOrEmpty(chosen))
+                {
+                    MyAvatarIssueReporter.Reporter.Event("Texture save: unsaved_scene_cancelled");
+                    return Task.FromResult(new SaveResult
+                    {
+                        Saved = false, Warning = false, Kind = SaveStage.UnsavedSceneCancelled, Stage = "unsaved_scene_cancelled",
+                        Message = "Scene not saved. Save this scene in Assets to keep your changes.",
+                    });
+                }
+                string normalized = chosen.Replace('\\', '/');
+                if (!normalized.StartsWith("Assets/", StringComparison.Ordinal) || !normalized.EndsWith(".unity", StringComparison.OrdinalIgnoreCase))
+                {
+                    MyAvatarIssueReporter.Reporter.Event("Texture save: save_scene_failed");
+                    return Task.FromResult(new SaveResult
+                    {
+                        Saved = false, Warning = true, Kind = SaveStage.SaveSceneFailed, Stage = "save_scene_failed",
+                        Message = "Choose a scene location inside Assets to save this avatar scene.",
+                    });
+                }
+                targetPath = normalized;
+            }
+
+            SaveProjectAssets?.Invoke();
+            bool savedScene = SaveSceneToPath != null && SaveSceneToPath(scene, targetPath);
+            if (!savedScene)
+            {
+                MyAvatarIssueReporter.Reporter.Event("Texture save: save_scene_failed");
+                return Task.FromResult(new SaveResult
+                {
+                    Saved = false, Warning = true, Kind = SaveStage.SaveSceneFailed, Stage = "save_scene_failed",
+                    Message = "The avatar scene could not be saved. Check that the scene file is writable and try again.",
+                });
+            }
+
+            string effectiveScenePath = !string.IsNullOrEmpty(scene.path) ? scene.path : targetPath;
+            if (CommitCheckpoint != null)
+            {
+                string root = Path.GetDirectoryName(Application.dataPath);
+                return CommitCheckpoint(CheckpointPaths(scene, avatar, touched, effectiveScenePath), root, checkpoint);
+            }
 #if MYAVATAR_UNITGIT
-            string root = Path.GetDirectoryName(Application.dataPath);
-            if (!File.Exists(Path.Combine(root, ".git")) && !Directory.Exists(Path.Combine(root, ".git")))
-                return Task.FromResult("Saved. Initialize the project's Git repository in Mixer Git to also record a checkpoint.");
-            return CommitAsync(CheckpointPaths(scene, avatar, touched), root, checkpoint);
+            {
+                string root = Path.GetDirectoryName(Application.dataPath);
+                if (!File.Exists(Path.Combine(root, ".git")) && !Directory.Exists(Path.Combine(root, ".git")))
+                    return Task.FromResult(new SaveResult
+                    {
+                        Saved = true, Warning = false, Kind = SaveStage.Saved, Stage = "saved",
+                        Message = "Saved. Initialize the project's Git repository in Mixer Git to also record a checkpoint.",
+                    });
+                return CommitAsync(CheckpointPaths(scene, avatar, touched, effectiveScenePath), root, checkpoint);
+            }
 #else
-            return Task.FromResult("Saved.");
+            return Task.FromResult(new SaveResult
+            {
+                Saved = true, Warning = false, Kind = SaveStage.Saved, Stage = "saved",
+                Message = "Saved.",
+            });
 #endif
         }
 
         // What a checkpoint records: the scene, the dropped textures with their .meta (it holds their import settings),
         // generated batches, and the assets the caller touched.
-        internal static HashSet<string> CheckpointPaths(MyAvatar avatar) => CheckpointPaths(avatar.gameObject.scene, avatar, null);
+        internal static HashSet<string> CheckpointPaths(MyAvatar avatar) => CheckpointPaths(avatar.gameObject.scene, avatar, null, null);
 
-        internal static HashSet<string> CheckpointPaths(UnityEngine.SceneManagement.Scene scene, MyAvatar avatar, IEnumerable<string> touched)
+        internal static HashSet<string> CheckpointPaths(UnityEngine.SceneManagement.Scene scene, MyAvatar avatar, IEnumerable<string> touched, string scenePathOverride = null)
         {
             var paths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            if (!string.IsNullOrEmpty(scene.path))
+            string scenePath = !string.IsNullOrEmpty(scenePathOverride) ? scenePathOverride : scene.path;
+            if (!string.IsNullOrEmpty(scenePath))
             {
-                paths.Add(scene.path); paths.Add(scene.path + ".meta");
+                paths.Add(scenePath); paths.Add(scenePath + ".meta");
                 // Include every referenced generated batch, including materials kept for Undo.
-                foreach (var dependency in AssetDatabase.GetDependencies(scene.path, true).Where(p => p.StartsWith("Assets/Orbiters/MyAvatar/", StringComparison.Ordinal)))
+                foreach (var dependency in AssetDatabase.GetDependencies(scenePath, true).Where(p => p.StartsWith("Assets/Orbiters/MyAvatar/", StringComparison.Ordinal)))
                 { paths.Add(dependency); if (File.Exists(dependency + ".meta")) paths.Add(dependency + ".meta"); }
             }
             var textures = avatar ? avatar.textures.Where(t => t.texture).Select(t => AssetDatabase.GetAssetPath(t.texture)) : Enumerable.Empty<string>();
@@ -426,12 +527,25 @@ namespace Orbiters.MyAvatar.Editor
         }
 
 #if MYAVATAR_UNITGIT
-        private static async Task<string> CommitAsync(HashSet<string> paths, string root, string checkpoint)
+        private static async Task<SaveResult> CommitAsync(HashSet<string> paths, string root, string checkpoint)
         {
             var result = await UnitGitReleases.CommitProjectFilesAsync(root, checkpoint, paths.Where(File.Exists).ToArray());
-            if (!result.Success) throw new InvalidOperationException("Scene and assets saved, but the Git checkpoint failed: " + result.Message);
-            if (result.NoChanges) return "Saved · no new changes to checkpoint.";
-            return "Saved · commit " + result.CommitHash.Substring(0, Math.Min(8, result.CommitHash.Length));
+            if (!result.Success)
+            {
+                MyAvatarIssueReporter.Reporter.Event("Texture save: git_checkpoint_failed");
+                return new SaveResult
+                {
+                    Saved = true, Warning = true, Kind = SaveStage.GitCheckpointFailed, Stage = "git_checkpoint_failed",
+                    Message = "Scene and assets saved, but the Git checkpoint failed: " + result.Message,
+                };
+            }
+            if (result.NoChanges)
+                return new SaveResult { Saved = true, Warning = false, Kind = SaveStage.Saved, Stage = "saved", Message = "Saved · no new changes to checkpoint." };
+            return new SaveResult
+            {
+                Saved = true, Warning = false, Kind = SaveStage.Saved, Stage = "saved",
+                Message = "Saved · commit " + result.CommitHash.Substring(0, Math.Min(8, result.CommitHash.Length)),
+            };
         }
 #endif
 

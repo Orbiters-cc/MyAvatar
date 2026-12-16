@@ -59,6 +59,8 @@ namespace Orbiters.MyAvatar.Editor
             public List<string> others = new List<string>();
             /// <summary>What a texture result of this drop also says (what a texture-only package left out).</summary>
             public List<string> notes = new List<string>();
+            /// <summary>Warnings from reading setup scenes in this drop (<see cref="AccessoryScenes.Expand"/>).</summary>
+            public List<string> sceneNotes = new List<string>();
             /// <summary>Links (symbolic links, junctions) inside the drop, not followed.</summary>
             public int links;
             /// <summary>More than <see cref="TextureImport.MaxEntries"/> files and folders: the rest was not read.</summary>

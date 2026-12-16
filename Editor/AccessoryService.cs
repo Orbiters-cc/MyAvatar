@@ -253,8 +253,20 @@ namespace Orbiters.MyAvatar.Editor
         // What a drop left out: refused files and packages, files of other kinds (source files among them), links.
         private static int Ignored(AccessoryImport.Drop drop) => drop.refused.Count + drop.others.Count + drop.links;
 
-        private static List<MyAvatar.AccessoryNote> Notes(Job job) => job.drop.refused.Concat(job.drop.sources).Concat(job.drop.notes)
-            .Select(r => new MyAvatar.AccessoryNote { text = r, warning = true }).ToList();
+        private static List<MyAvatar.AccessoryNote> Notes(Job job)
+        {
+            var result = new List<MyAvatar.AccessoryNote>();
+            if (job?.drop == null) return result;
+            if (job.drop.refused != null)
+                result.AddRange(job.drop.refused.Select(r => new MyAvatar.AccessoryNote { text = r, warning = true, reason = AccessoryNoteReason.DropRefused }));
+            if (job.drop.sources != null)
+                result.AddRange(job.drop.sources.Select(r => new MyAvatar.AccessoryNote { text = r, warning = true, reason = AccessoryNoteReason.SourceFile }));
+            if (job.drop.sceneNotes != null)
+                result.AddRange(job.drop.sceneNotes.Select(r => new MyAvatar.AccessoryNote { text = r, warning = true, reason = AccessoryNoteReason.SetupScene }));
+            if (job.drop.notes != null)
+                result.AddRange(job.drop.notes.Select(r => new MyAvatar.AccessoryNote { text = r, warning = true, reason = AccessoryNoteReason.DropNote }));
+            return result;
+        }
 
         /// <summary>The question a drop is waiting on: hands ("left", "right", "both") or items (asset paths), with labels.</summary>
         internal static List<(string label, string value)> PendingOptions(MyAvatar avatar, out bool hands)
@@ -319,7 +331,7 @@ namespace Orbiters.MyAvatar.Editor
         {
             avatar = job.avatar, instance = job.instance, batch = job.batch, hand = job.hand, pick = job.pick, options = job.options,
             drop = new AccessoryImport.Drop { assets = choice.all.Select(c => c.path).ToList(), images = job.drop.images, docs = job.drop.docs, refused = job.drop.refused,
-                sources = job.drop.sources, others = job.drop.others, notes = job.drop.notes, links = job.drop.links, staging = job.drop.staging },
+                sources = job.drop.sources, others = job.drop.others, notes = job.drop.notes, sceneNotes = job.drop.sceneNotes, links = job.drop.links, staging = job.drop.staging },
             record = job.record, added = job.added,
         });
 
@@ -386,7 +398,7 @@ namespace Orbiters.MyAvatar.Editor
             if (assets.Any(AccessoryScenes.IsScene))
             {
                 progress(.7f, "Reading the setup scene…");
-                assets = AccessoryScenes.Expand(assets, AccessoryImport.Folder + "/" + job.batch, OwnModels(avatar), job.drop.notes);
+                assets = AccessoryScenes.Expand(assets, AccessoryImport.Folder + "/" + job.batch, OwnModels(avatar), job.drop.sceneNotes);
                 if (job.record != null) job.record.route = AccessoryScenes.Route;
             }
             var notes = Notes(job);
@@ -477,7 +489,7 @@ namespace Orbiters.MyAvatar.Editor
         {
             var others = new SortedDictionary<string, int>(StringComparer.Ordinal);
             foreach (var extension in drop.others) TextureImport.Census.Count(others, "file" + extension);
-            var parts = drop.notes.Concat(drop.refused).ToList();
+            var parts = drop.notes.Concat(drop.sceneNotes).Concat(drop.refused).ToList();
             int count = others.Values.Sum();
             if (count > 0) parts.Add($"Also left out {count} file{(count == 1 ? "" : "s")} that {(count == 1 ? "is not a texture" : "are not textures")} ({TextureImport.Census.Describe(others)}).");
             return parts.Count == 0 ? null : string.Join(" ", parts);
@@ -523,7 +535,7 @@ namespace Orbiters.MyAvatar.Editor
                         {
                             Undo.CollapseUndoOperations(item);
                             Undo.RevertAllDownToGroup(item);
-                            notes.Add(new MyAvatar.AccessoryNote { text = candidate.name + " could not be put on: " + ex.Message, warning = true });
+                            notes.Add(new MyAvatar.AccessoryNote { text = candidate.name + " could not be put on: " + ex.Message, warning = true, reason = AccessoryNoteReason.InstallFailed });
                             Debug.LogException(ex);
                         }
                     }
@@ -569,7 +581,7 @@ namespace Orbiters.MyAvatar.Editor
             if (attachment == null)
             {
                 if (worn == null) Undo.DestroyObjectImmediate(instance);
-                notes.Add(new MyAvatar.AccessoryNote { text = candidate.name + " has nothing to show on the avatar.", warning = true });
+                notes.Add(new MyAvatar.AccessoryNote { text = candidate.name + " has nothing to show on the avatar.", warning = true, reason = AccessoryNoteReason.EmptyItem });
                 return null;
             }
             // Clothing made for another body (its hips at the avatar's chest, another height): resized and moved onto this
@@ -579,7 +591,15 @@ namespace Orbiters.MyAvatar.Editor
                 AttachmentFit.Fit(attachment, avatar.transform) is AttachmentFit.Measure fit)
                 notes.Add(new MyAvatar.AccessoryNote { accessory = attachment, armatureFit = true, text = FitText(candidate.name, fit) });
             foreach (var note in plan.Notes)
-                notes.Add(new MyAvatar.AccessoryNote { target = note.Target, accessory = attachment, text = note.Reason, warning = true, modularAvatar = plan.NeedsModularAvatar && note.Target == instance });
+            {
+                bool needsModularAvatar = plan.NeedsModularAvatar && note.Target == instance;
+                notes.Add(new MyAvatar.AccessoryNote
+                {
+                    target = note.Target, accessory = attachment, text = note.Reason, warning = true,
+                    modularAvatar = needsModularAvatar,
+                    reason = needsModularAvatar ? AccessoryNoteReason.ModularAvatar : AccessoryNoteReason.ManualSetup,
+                });
+            }
             if (!VrcFury.Installed && plan.Kind != AttachmentKind.Configured)
                 notes.Add(new MyAvatar.AccessoryNote { accessory = attachment, text = "Install VRCFury to get a menu toggle and exact armature links for accessories.", vrcFury = true });
             return new Outcome { attachment = attachment, plan = plan, candidate = candidate, adopted = worn != null };
@@ -651,6 +671,12 @@ namespace Orbiters.MyAvatar.Editor
         // is not told apart from before.
         private static void ReportShown(MyAvatar avatar, string status, bool warning, List<MyAvatar.AccessoryNote> notes)
         {
+            string line = DiagnosticsForStatusChange(avatar, status, warning, notes);
+            if (line != null) MyAvatarIssueReporter.Reporter.Shown(line);
+        }
+
+        internal static string DiagnosticsForStatusChange(MyAvatar avatar, string status, bool warning, List<MyAvatar.AccessoryNote> notes)
+        {
             var before = new HashSet<MyAvatar.AccessoryNote>();
             var beforeTexts = new HashSet<string>();
             if (avatar.accessoryNotes != null)
@@ -659,13 +685,13 @@ namespace Orbiters.MyAvatar.Editor
             var appeared = (notes ?? new List<MyAvatar.AccessoryNote>())
                 .Where(n => n != null && n.warning && !before.Contains(n) && !beforeTexts.Contains(n.text ?? "")).ToList();
             bool statusAppeared = warning && !string.IsNullOrEmpty(status) && (status != avatar.accessoryStatus || !avatar.accessoryWarning);
-            if (!statusAppeared && appeared.Count == 0) return;
-            MyAvatarIssueReporter.Reporter.Shown(DiagnosticsLine(statusAppeared, notes, appeared));
+            if (!statusAppeared && appeared.Count == 0) return null;
+            return DiagnosticsLine(statusAppeared, notes, appeared);
         }
 
         /// <summary>
         /// What diagnostics get of the accessories' warnings: "Accessories: the status shows a warning; 3 notes, 1 new
-        /// warning (fit failed)". Kinds only, from the notes' flags: never their texts.
+        /// warning (fit failed)". Kinds only, from the notes' safe reason/flags: never their texts.
         /// </summary>
         internal static string DiagnosticsLine(bool statusWarning, List<MyAvatar.AccessoryNote> notes, List<MyAvatar.AccessoryNote> appeared)
         {
@@ -675,13 +701,42 @@ namespace Orbiters.MyAvatar.Editor
                    (kinds.Length > 0 ? " (" + kinds + ")" : "");
         }
 
-        private static string NoteKind(MyAvatar.AccessoryNote note) =>
-            !string.IsNullOrEmpty(note.fit) ? "fit " + note.fit + (note.fitRough ? ", rough" : "")
-            : note.armatureFit ? "armature fitted"
-            : !string.IsNullOrEmpty(note.duplicate) ? "duplicate"
-            : note.modularAvatar ? "Modular Avatar"
-            : note.vrcFury ? "VRCFury"
-            : "other";
+        internal static string NoteKind(MyAvatar.AccessoryNote note)
+        {
+            if (note == null) return "other";
+            string explicitKind = ReasonKind(note.reason);
+            if (explicitKind != null) return explicitKind;
+            return !string.IsNullOrEmpty(note.fit) ? "fit " + note.fit + (note.fitRough ? ", rough" : "")
+                : note.armatureFit ? "armature fitted"
+                : !string.IsNullOrEmpty(note.duplicate) ? "duplicate"
+                : note.modularAvatar ? "Modular Avatar"
+                : note.vrcFury ? "VRCFury"
+                : "other";
+        }
+
+        private static string ReasonKind(AccessoryNoteReason reason)
+        {
+            switch (reason)
+            {
+                case AccessoryNoteReason.DropRefused: return "drop_refused";
+                case AccessoryNoteReason.SourceFile: return "source_file";
+                case AccessoryNoteReason.DropNote: return "drop_note";
+                case AccessoryNoteReason.SetupScene: return "setup_scene";
+                case AccessoryNoteReason.InstallFailed: return "install_failed";
+                case AccessoryNoteReason.EmptyItem: return "empty_item";
+                case AccessoryNoteReason.ManualSetup: return "manual_setup";
+                case AccessoryNoteReason.ModularAvatar: return "Modular Avatar";
+                case AccessoryNoteReason.MaterialRepairFailed: return "material_repair_failed";
+                case AccessoryNoteReason.AiUnavailable: return "ai_unavailable";
+                case AccessoryNoteReason.AiSetup: return "ai_setup";
+                case AccessoryNoteReason.VrcLensFailed: return "vrclens_failed";
+                case AccessoryNoteReason.VrcLensMissingVrcFury: return "vrclens_missing_vrcfury";
+                case AccessoryNoteReason.ArmatureFitMoved: return "armature_fit_moved";
+                case AccessoryNoteReason.FitFailed: return "fit failed";
+                case AccessoryNoteReason.FitRough: return "fit done, rough";
+                default: return null;
+            }
+        }
 
         // Status and notes are part of the component so they survive reloads; they stay out of Unity Undo, which would bring
         // back stale notes when the user undoes the accessory itself.

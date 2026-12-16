@@ -206,7 +206,7 @@ namespace Orbiters.MyAvatar.Editor
                         if (repaired > 0) AddNotes(new MyAvatar.AccessoryNote { accessory = outcome.attachment,
                             text = $"Prepared {repaired} material(s): repaired broken imports and defaulted missing surface maps to matte. Undo restores the original materials." });
                     }
-                    catch (Exception ex) { AddNotes(new MyAvatar.AccessoryNote { accessory = outcome.attachment, text = ex.Message, warning = true }); }
+                    catch (Exception ex) { AddNotes(new MyAvatar.AccessoryNote { accessory = outcome.attachment, text = ex.Message, warning = true, reason = AccessoryNoteReason.MaterialRepairFailed }); }
                 }
                 if (images.Length > 0)
                 {
@@ -299,7 +299,7 @@ namespace Orbiters.MyAvatar.Editor
                 }
             }
             catch (OperationCanceledException) { }
-            catch (Exception ex) { if (Current(started, token)) AddNotes(new MyAvatar.AccessoryNote { text = "Orbiters AI unavailable: " + ex.Message, warning = true }); }
+            catch (Exception ex) { if (Current(started, token)) AddNotes(new MyAvatar.AccessoryNote { text = "Orbiters AI unavailable: " + ex.Message, warning = true, reason = AccessoryNoteReason.AiUnavailable }); }
             finally { if (ai == source) { ai = null; host.Background(null); } source.Dispose(); }
         }
 
@@ -315,7 +315,7 @@ namespace Orbiters.MyAvatar.Editor
             if (result.links.Count > 0) AttachmentInstaller.Link(attachment, result.links);
             Undo.CollapseUndoOperations(group);
             Undo.IncrementCurrentGroup();
-            AddNotes(result.setup.Select(s => new MyAvatar.AccessoryNote { target = s.target, accessory = attachment, text = s.reason, warning = true })
+            AddNotes(result.setup.Select(s => new MyAvatar.AccessoryNote { target = s.target, accessory = attachment, text = s.reason, warning = true, reason = AccessoryNoteReason.AiSetup })
                 .Concat(result.warnings.Select(w => new MyAvatar.AccessoryNote { accessory = attachment, text = w })).ToArray());
             Refresh();
         }
@@ -473,6 +473,7 @@ namespace Orbiters.MyAvatar.Editor
                     {
                         int moved = fitted.fitted.Count;
                         note.warning = true;
+                        note.reason = AccessoryNoteReason.ArmatureFitMoved;
                         note.text = $"{fitted.DisplayName}: bones moved since the fit stay as they are ({moved}). Cancel again puts them back too.";
                         AccessoryService.Status(avatar, avatar.accessoryStatus, true, avatar.accessoryNotes);
                     }

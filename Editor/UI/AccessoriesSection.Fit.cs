@@ -335,7 +335,7 @@ namespace Orbiters.MyAvatar.Editor
             catch (OperationCanceledException)
             {
                 EndWork();
-                UpdateFit(note, n => n.fit = question);
+                UpdateFit(note, n => { n.fit = question; n.reason = AccessoryNoteReason.None; });
             }
             catch (Exception ex)
             {
@@ -343,7 +343,7 @@ namespace Orbiters.MyAvatar.Editor
                 // Shown on the fit card, not logged: sent as the exception, without its message (it may name the accessory).
                 MyAvatarIssueReporter.Reporter.Shown("Accessory placement failed.", exception: ex);
                 RecordFit("placement", "failed", null);
-                UpdateFit(note, n => { n.fitNext = AccessoryFit.Place; n.fit = AccessoryFit.Failed; n.text = ex.Message; n.warning = true; });
+                UpdateFit(note, n => { n.fitNext = AccessoryFit.Place; n.fit = AccessoryFit.Failed; n.text = ex.Message; n.warning = true; n.reason = AccessoryNoteReason.FitFailed; });
             }
         }
 
@@ -362,7 +362,7 @@ namespace Orbiters.MyAvatar.Editor
         {
             // Back as it was before the line-up: nothing was refitted.
             AccessoryFit.Placement.For(note.accessory as OrbitersAttachment)?.Cancel();
-            UpdateFit(note, n => n.fit = string.IsNullOrEmpty(n.fitNext) || n.fitNext == AccessoryFit.Place ? AccessoryFit.Ask : n.fitNext);
+            UpdateFit(note, n => { n.fit = string.IsNullOrEmpty(n.fitNext) || n.fitNext == AccessoryFit.Place ? AccessoryFit.Ask : n.fitNext; n.reason = AccessoryNoteReason.None; });
         }
 
         private async Task RunFit(MyAvatar.AccessoryNote note, OrbitersAttachment attachment, RefitMode mode, CustomBaseOriginal original)
@@ -407,10 +407,12 @@ namespace Orbiters.MyAvatar.Editor
                     if (result.Refitted == 0 && failed.Count > 0)
                     {
                         n.fit = AccessoryFit.Failed; n.fitNext = action; n.warning = true;
+                        n.reason = AccessoryNoteReason.FitFailed;
                         n.text = failed[0].Outcome.Error;
                         return;
                     }
                     n.fit = AccessoryFit.Done; n.fitShapes = result.Shapes; n.fitRough = result.Rough || failed.Count > 0; n.warning = n.fitRough;
+                    n.reason = n.fitRough ? AccessoryNoteReason.FitRough : AccessoryNoteReason.None;
                 });
             }
             catch (OperationCanceledException)
@@ -424,7 +426,7 @@ namespace Orbiters.MyAvatar.Editor
                 EndWork();
                 MyAvatarIssueReporter.Reporter.Shown("Accessory " + (mode == RefitMode.Fit ? "fit" : "shapes") + " failed.", exception: ex);
                 RecordFit(mode == RefitMode.Fit ? "fit" : "shapes", "failed", null);
-                UpdateFit(note, n => { n.fit = AccessoryFit.Failed; n.fitNext = action; n.text = ex.Message; n.warning = true; });
+                UpdateFit(note, n => { n.fit = AccessoryFit.Failed; n.fitNext = action; n.text = ex.Message; n.warning = true; n.reason = AccessoryNoteReason.FitFailed; });
             }
             finally { original?.Dispose(); }
         }
@@ -458,7 +460,7 @@ namespace Orbiters.MyAvatar.Editor
         {
             var completed = AccessoryFit.CompletedNote(attachment);
             UpdateFit(note, n => { n.fit = completed != null ? AccessoryFit.Done : AccessoryFit.Ask;
-                n.fitShapes = completed != null ? completed.fitShapes : 0; });
+                n.fitShapes = completed != null ? completed.fitShapes : 0; n.reason = AccessoryNoteReason.None; });
         }
 
         private void Dismiss(MyAvatar.AccessoryNote note)
