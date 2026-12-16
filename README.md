@@ -1,5 +1,10 @@
 # My Avatar
 
+## 0.11.8 — 2026-12-16
+
+- Clicking Save on an unsaved avatar scene now opens Save As inside Assets instead of stopping with an error, and cancelling or a save refusal leaves your edits intact with a clear status message.
+- Accessory warning diagnostics now record the exact warning category instead of reporting generic `(other)` warnings, without including asset or avatar names.
+
 ## 0.11.7 — 2026-12-15
 
 - Package questions opened from the Hierarchy now fit the Inspector. Cancel and the other actions stay within reach, even when the gallery is still loading.
