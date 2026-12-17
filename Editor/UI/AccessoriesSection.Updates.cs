@@ -8,7 +8,7 @@ namespace Orbiters.MyAvatar.Editor
     // an Update button installs it in place of this one (the gallery page's own update), with its progress meanwhile.
     internal sealed partial class AccessoriesSection
     {
-        private void GalleryUpdate(VisualElement top, OrbitersAttachment item)
+        private void GalleryUpdate(VisualElement top, VisualElement actions, OrbitersAttachment item)
         {
             var installed = item.gallery;
             var pill = top.Q<Label>(className: "accessory-item__gallery");
@@ -16,7 +16,7 @@ namespace Orbiters.MyAvatar.Editor
             var button = Small("Update", () => click());
             button.AddToClassList("accessory-button--update");
             button.style.display = DisplayStyle.None;
-            top.Add(button);
+            actions.Add(button);
             GalleryAsset offered = null;
 
             void Show(GalleryJob job)

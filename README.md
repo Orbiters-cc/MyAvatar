@@ -1,5 +1,9 @@
 # My Avatar
 
+## 0.11.9 — 2026-12-17
+
+- Installed accessory cards in "On this avatar" now wrap their action buttons onto a clean second line when the Inspector is narrow, keeping version transition badges (`1.0.35 → 1.0.38`) and buttons (`Updating…`, `Update`, `Bone`, `Select`, `Remove`) fully visible without clipping or overlapping.
+
 ## 0.11.8 — 2026-12-16
 
 - Clicking Save on an unsaved avatar scene now opens Save As inside Assets instead of stopping with an error, and cancelling or a save refusal leaves your edits intact with a clear status message.

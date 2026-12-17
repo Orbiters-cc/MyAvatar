@@ -481,7 +481,7 @@ namespace Orbiters.MyAvatar.Editor
             }
         }
 
-        private void RefreshList(List<OrbitersAttachment> installed = null)
+        internal void RefreshList(List<OrbitersAttachment> installed = null)
         {
             list.Clear();
             installed ??= Installed();
@@ -502,20 +502,21 @@ namespace Orbiters.MyAvatar.Editor
                 // VRCLens's camera shows only in game: its own camera model stands for it.
                 var picture = new AssetThumbnail(() => lens ? VrcLens.Picture() : ModelThumbnails.Get(worn, look));
                 picture.AddToClassList("accessory-item__picture"); row.Add(picture);
-                // Beside the picture: its name, fit and buttons, then how it is attached on a second line.
+                // Beside the picture: its name and pills on top with actions that wrap cleanly when narrow, then how it is attached.
                 var body = new VisualElement(); body.AddToClassList("accessory-item__body"); row.Add(body);
                 var top = new VisualElement(); top.AddToClassList("accessory-item__top"); body.Add(top);
+                var identity = new VisualElement(); identity.AddToClassList("accessory-item__identity"); top.Add(identity);
                 var name = new Label(attachment.DisplayName) { tooltip = attachment.DisplayName != attachment.name ? attachment.name : null };
-                name.AddToClassList("accessory-item__name"); top.Add(name);
-                var status = FitStatus(attachment); if (status != null) top.Add(status);
+                name.AddToClassList("accessory-item__name"); identity.Add(name);
+                var status = FitStatus(attachment); if (status != null) identity.Add(status);
                 if (attachment.gallery != null && attachment.gallery.Installed)
                 {
                     var gallery = new Label("Gallery " + attachment.gallery.version) { tooltip = attachment.gallery.assetName + " " + attachment.gallery.version + " from the asset gallery" +
                         (string.IsNullOrEmpty(attachment.gallery.creatorName) ? "" : ", by " + attachment.gallery.creatorName) + "." };
-                    gallery.AddToClassList("accessory-item__gallery"); top.Add(gallery);
+                    gallery.AddToClassList("accessory-item__gallery"); identity.Add(gallery);
                 }
-                var spacer = new VisualElement(); spacer.AddToClassList("accessory-item__spacer"); top.Add(spacer);
-                if (attachment.gallery != null && attachment.gallery.Installed) GalleryUpdate(top, attachment);
+                var actions = new VisualElement(); actions.AddToClassList("accessory-item__actions"); top.Add(actions);
+                if (attachment.gallery != null && attachment.gallery.Installed) GalleryUpdate(top, actions, attachment);
                 string description = AccessoryService.Describe(attachment);
                 var how = new Label(description) { tooltip = description }; how.AddToClassList("accessory-item__how"); body.Add(how);
                 foreach (var option in AttachmentHooks.Options(attachment.gameObject)) body.Add(OptionRow(option));
@@ -523,15 +524,15 @@ namespace Orbiters.MyAvatar.Editor
                 Customize(body, attachment);
                 var item = attachment;
                 if (attachment.mode == OrbitersAttachment.AttachMode.Parent)
-                    top.Add(Small("Bone ▾", () => BoneMenu(item)));
-                top.Add(Small("Select", () => Select(item.gameObject)));
+                    actions.Add(Small("Bone ▾", () => BoneMenu(item)));
+                actions.Add(Small("Select", () => Select(item.gameObject)));
                 if (RefitFbxExport.Applied(item.transform).Count > 0)
                 {
                     var export = Small("Export FBX", () => RefitFbxExport.Save(RefitFbxExport.Applied(item.transform), item.name));
                     export.tooltip = "Writes its refitted meshes as they look fitted, with their bones and blendshapes, to an FBX file.";
-                    top.Add(export);
+                    actions.Add(export);
                 }
-                top.Add(Small("Remove", () =>
+                actions.Add(Small("Remove", () =>
                 {
                     entry.style.display = DisplayStyle.None;
                     // A gallery asset comes off with all its parts; its files stay for Cleanup.

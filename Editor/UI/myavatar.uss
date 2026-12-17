@@ -222,8 +222,8 @@
 .accessory-list__title { font-size: 11px; color: #9a9a9a; margin: 6px 2px 2px 2px; }
 .accessory-list__cost { font-size: 10px; color: #7a7a7a; margin: 6px 2px 0 2px; white-space: normal; }
 .accessory-entry { margin-top: 4px; border-radius: 12px; background-color: #2a2a2a; }
-.accessory-item { flex-direction: row; align-items: center; min-height: 30px; padding: 0 6px 0 10px; }
-.accessory-item__picture { width: 72px; height: 72px; margin: 6px 12px 6px -4px; flex-shrink: 0; border-radius: 12px; overflow: hidden; background-color: #212123; opacity: 0.35; transition-property: opacity; transition-duration: 0.3s; }
+.accessory-item { flex-direction: row; align-items: flex-start; min-height: 30px; padding: 6px 8px 6px 10px; }
+.accessory-item__picture { width: 72px; height: 72px; margin: 0 12px 0 -4px; flex-shrink: 0; border-radius: 12px; overflow: hidden; background-color: #212123; opacity: 0.35; transition-property: opacity; transition-duration: 0.3s; }
 .accessory-item__picture.orbiters-thumbnail--shown { opacity: 1; }
 .accessory-entry__notes { padding: 0 6px 6px 6px; }
 .accessory-textures { margin: 0 10px 8px 10px; color: #bcbcbc; }
@@ -234,10 +234,12 @@
 .accessory-textures__role { font-size: 11px; color: #eeeeee; }
 .accessory-textures__name { font-size: 10px; color: #999999; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .accessory-entry__notes > .accessory-note { margin-top: 2px; background-color: #232323; }
-.accessory-item__body { flex-grow: 1; flex-shrink: 1; min-width: 0; }
-.accessory-item__top { flex-direction: row; align-items: center; min-height: 24px; }
-.accessory-item__spacer { flex-grow: 1; min-width: 4px; }
-.accessory-item__name { font-size: 12px; -unity-font-style: bold; color: #ffffff; flex-shrink: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.accessory-item__body { flex-grow: 1; flex-shrink: 1; min-width: 0; align-self: center; }
+.accessory-item__top { flex-direction: row; flex-wrap: wrap; align-items: center; justify-content: space-between; min-height: 24px; }
+.accessory-item__identity { flex-direction: row; align-items: center; flex-shrink: 0; max-width: 100%; min-width: 0; margin: 2px 8px 2px 0; }
+.accessory-item__actions { flex-direction: row; flex-wrap: wrap; align-items: center; flex-shrink: 0; max-width: 100%; margin: 0 -4px 0 0; }
+.accessory-item__actions > .accessory-button { margin: 2px 4px 2px 0; }
+.accessory-item__name { font-size: 12px; -unity-font-style: bold; color: #ffffff; flex-shrink: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .accessory-item__how { margin-top: 4px; font-size: 11px; color: #9a9a9a; white-space: normal; }
 /* A prop's own setting (N4N0's text slots): a compact switch as tall as the card's buttons. */
 .accessory-item__option { flex-direction: row; align-items: center; margin-top: 6px; }
