@@ -313,7 +313,7 @@ namespace Orbiters.MyAvatar.Editor.Painter
         internal static List<PainterShape> MouthOpen(GameObject root)
         {
             var shapes = new List<PainterShape>();
-            var face = FaceTracking.FaceTrackingDetection.Face(root.transform);
+            var face = Orbiters.Toolkit.Editor.VRChat.FaceTrackingFit.Face(root.transform);
             if (!face || !face.sharedMesh) return shapes;
             var mesh = face.sharedMesh;
             var descriptor = root.GetComponent<VRC.SDK3.Avatars.Components.VRCAvatarDescriptor>();

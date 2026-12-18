@@ -92,6 +92,188 @@ namespace Orbiters.MyAvatar.Editor.Tests
             Assert.AreEqual("MouthUpperUpLeft", resolved["MouthUpperUpLeft"]);
         }
 
+        // Ultirex V5 has BrowDown and BrowDown_L/_R: each side's keys take that side's shape, not VRChat's unsided match.
+        [Test]
+        public void SidedShapesWinOverTheUnsidedMatch()
+        {
+            var resolved = FaceTrackingNativeKeys.ResolveAll(new[] { "BrowDown", "BrowDown_L", "BrowDown_R", "BrowUp", "BrowUp_L", "BrowUp_R", "JawOpen" }, useAllKeys: true);
+            Assert.AreEqual("BrowDown_L", resolved["BrowLowererLeft"]);
+            Assert.AreEqual("BrowDown_R", resolved["BrowLowererRight"]);
+            Assert.AreEqual("BrowUp_L", resolved["BrowInnerUpLeft"]);
+            Assert.AreEqual("BrowUp_R", resolved["BrowOuterUpRight"]);
+            Assert.AreEqual("JawOpen", resolved["JawOpen"]);
+        }
+
+        // Novabeast V1.0 (and Ultinova 1.1 on it) names its pupils dilatePupil / narrowPupil, both eyes in one shape: pupils
+        // move together, so both sides' keys take them; its blink and looks stay unmapped (a wink would close both eyes).
+        [Test]
+        public void BothEyesShapesServeEachSideButTheEyelidsStayTheDescriptors()
+        {
+            var resolved = FaceTrackingNativeKeys.ResolveAll(new[] { "blink", "lookUp", "lookDown", "EyesClosed", "dilatePupil", "narrowPupil", "EyesWide", "EyeSquint", "BrowUp", "BrowDown",
+                "LipTrack_JawOpen" }, useAllKeys: true);
+            foreach (var (shape, keys) in new[]
+                     {
+                         ("dilatePupil", new[] { "EyeDilationLeft", "EyeDilationRight" }), ("narrowPupil", new[] { "EyeConstrictLeft", "EyeConstrictRight" }),
+                         ("EyesWide", new[] { "EyeWideLeft", "EyeWideRight" }), ("EyeSquint", new[] { "EyeSquintLeft", "EyeSquintRight" }),
+                     })
+                foreach (string key in keys) Assert.AreEqual(shape, resolved[key], key);
+            Assert.AreEqual("BrowUp", resolved["BrowInnerUpLeft"]);
+            Assert.AreEqual("BrowDown", resolved["BrowLowererRight"]);
+            // The descriptor's eyelids blink and follow the look from eye tracking: no one eye's key takes them.
+            foreach (string key in new[] { "EyeClosedLeft", "EyeClosedRight", "EyeLookUpLeft", "EyeLookDownRight" })
+                Assert.IsFalse(resolved.ContainsKey(key), key);
+            // A side's own shape comes first.
+            Assert.AreEqual("EyesWide_L", FaceTrackingNativeKeys.ResolveAll(new[] { "EyesWide", "EyesWide_L", "EyesWide_R" }, useAllKeys: true)["EyeWideLeft"]);
+        }
+
+        // VRChat's E viseme spelled "ee" (Novabeast's vrc.v_ee) is found like the others.
+        [Test]
+        public void TheEVisemeSpelledEeIsFound()
+        {
+            Assert.AreEqual("vrc.v_ee", Orbiters.Toolkit.Editor.VRChat.BlendShapes.VisemeShapes.Find(new[] { "vrc.v_aa", "vrc.v_ee", "vrc.v_ih" }, 11));
+        }
+
+        // A version swap changes the face: a mapping to a shape the face no longer has goes, the person's own mappings to
+        // shapes it has stay, and the new face's shapes are filled in.
+        [Test]
+        public void MappingsToShapesTheFaceLostArePrunedWhenTheBodyChanges()
+        {
+            if (!FaceTrackingNative.PawlygonInstalled) Assert.Ignore("Pawlygon VRC Facetracking is not installed.");
+            var root = new GameObject("Swapped"); owned.Add(root);
+            root.AddComponent<VRCAvatarDescriptor>();
+            var smr = new GameObject("Body").AddComponent<SkinnedMeshRenderer>();
+            smr.transform.SetParent(root.transform, false);
+            smr.sharedMesh = MakeMesh(Rexouium16);
+            var holder = new GameObject("Native"); holder.transform.SetParent(root.transform, false);
+            var main = holder.AddComponent(FaceTrackingNative.FindType(FaceTrackingNative.TypeFaceTracking));
+            using (var so = new SerializedObject(main))
+            {
+                var mapped = so.FindProperty("keyOverrides");
+                mapped.arraySize = 2;
+                mapped.GetArrayElementAtIndex(0).FindPropertyRelative("key").stringValue = "JawOpen";
+                mapped.GetArrayElementAtIndex(0).FindPropertyRelative("blendshape").stringValue = "OldBody_JawOpen";
+                mapped.GetArrayElementAtIndex(1).FindPropertyRelative("key").stringValue = "TongueOut";
+                mapped.GetArrayElementAtIndex(1).FindPropertyRelative("blendshape").stringValue = "LipTrack_TongueExtend";
+                so.ApplyModifiedPropertiesWithoutUndo();
+            }
+
+            FaceTrackingNative.SyncNonAutoFillOverrides(holder, root.transform, smr, undo: false);
+
+            using (var so = new SerializedObject(main))
+            {
+                var mapped = so.FindProperty("keyOverrides");
+                var pairs = Enumerable.Range(0, mapped.arraySize).Select(i => mapped.GetArrayElementAtIndex(i))
+                    .Select(e => (key: e.FindPropertyRelative("key").stringValue, shape: e.FindPropertyRelative("blendshape").stringValue)).ToList();
+                Assert.IsFalse(pairs.Any(p => p.shape == "OldBody_JawOpen"), "the previous body's shape is gone");
+                Assert.IsTrue(pairs.Contains(("TongueOut", "LipTrack_TongueExtend")), "the person's own mapping stays");
+                Assert.IsTrue(pairs.All(p => Rexouium16.Contains(p.shape)), "every mapping names a shape of this face");
+                Assert.IsTrue(pairs.Any(p => p.key == "MouthCornerPullLeft" && p.shape == "LipTrack_LipSmileLeft"), "the face's own shapes are filled in");
+            }
+        }
+
+        // Rexouium 1.7 keeps 1.6's shapes beside its own Unified Expressions ones: going back from Ultirex V5 kept V5's
+        // mappings (to 1.6 shapes still there), worse than a fresh setup on 1.7. What My Avatar wrote is worked out again for
+        // the face whenever the body changes, giving exactly a fresh setup's mapping; the person's own mapping stays.
+        [Test]
+        public void TheMappingFollowsTheBodyExactlyAsAFreshSetupGivesIt()
+        {
+            if (!FaceTrackingNative.PawlygonInstalled) Assert.Ignore("Pawlygon VRC Facetracking is not installed.");
+            var v5 = MakeMesh(Rexouium16);
+            var rex17 = MakeMesh(Rexouium16.Concat(FaceTrackingNativeKeys.AllKeys).Distinct().ToArray());
+
+            (GameObject root, GameObject holder, SkinnedMeshRenderer face) Avatar(Mesh mesh)
+            {
+                var root = new GameObject("Avatar"); owned.Add(root);
+                root.AddComponent<VRCAvatarDescriptor>();
+                var smr = new GameObject("Body").AddComponent<SkinnedMeshRenderer>();
+                smr.transform.SetParent(root.transform, false);
+                smr.sharedMesh = mesh;
+                var holder = new GameObject("Native"); holder.transform.SetParent(root.transform, false);
+                holder.AddComponent(FaceTrackingNative.FindType(FaceTrackingNative.TypeFaceTracking));
+                holder.AddComponent<MyAvatarFaceTracking>().mode = FaceTrackingMode.Native;
+                FaceTrackingNative.ApplyDefaults(holder, smr, root.transform, undo: false);
+                return (root, holder, smr);
+            }
+            List<(string, string)> Mapping(GameObject holder) => FaceTrackingNative.ReadSettings(holder).KeyOverrides.OrderBy(p => p.Item1).ToList();
+
+            var freshV5 = Mapping(Avatar(v5).holder);
+            var fresh17 = Mapping(Avatar(rex17).holder);
+            Assert.Greater(freshV5.Count, 20, "V5's own shapes need mappings");
+            Assert.AreEqual(0, fresh17.Count, "1.7's Unified Expressions shapes need none");
+
+            // Set up on 1.7, the person maps one key themselves; V5 installed, then back to 1.7.
+            var (avatar, native, body) = Avatar(rex17);
+            using (var so = new SerializedObject(native.GetComponent(FaceTrackingNative.FindType(FaceTrackingNative.TypeFaceTracking))))
+            {
+                FaceTrackingNative.MergeOverrides(so, new[] { ("CheekPuffLeft", "CheekPuff_L") });
+                so.ApplyModifiedPropertiesWithoutUndo();
+            }
+            var own = ("CheekPuffLeft", "CheekPuff_L");
+            List<(string, string)> With(List<(string, string)> fresh) => fresh.Where(p => p.Item1 != own.Item1).Append(own).OrderBy(p => p.Item1).ToList();
+
+            body.sharedMesh = v5;
+            FaceTrackingNative.SyncNonAutoFillOverrides(native, avatar.transform, body, undo: false);
+            CollectionAssert.AreEqual(With(freshV5), Mapping(native), "1.7 → V5: a fresh V5 setup's mapping, with the person's own");
+            body.sharedMesh = rex17;
+            FaceTrackingNative.SyncNonAutoFillOverrides(native, avatar.transform, body, undo: false);
+            CollectionAssert.AreEqual(With(fresh17), Mapping(native), "V5 → 1.7: nothing left of V5's");
+            body.sharedMesh = v5;
+            FaceTrackingNative.SyncNonAutoFillOverrides(native, avatar.transform, body, undo: false);
+            CollectionAssert.AreEqual(With(freshV5), Mapping(native), "and again");
+        }
+
+        // On an avatar that is a prefab instance, what My Avatar writes (the mapping, its record of it, an object left out)
+        // is an override of the instance: a merge with the prefab (what saving and reopening the scene does) keeps it all.
+        [Test]
+        public void OnAPrefabInstanceWhatMyAvatarWritesSurvivesAMergeWithThePrefab()
+        {
+            if (!FaceTrackingNative.PawlygonInstalled) Assert.Ignore("Pawlygon VRC Facetracking is not installed.");
+            const string folder = "Assets/__MyAvatarPrefabWritesTest";
+            try
+            {
+                AssetDatabase.CreateFolder("Assets", "__MyAvatarPrefabWritesTest");
+                var v5 = MakeMesh(Rexouium16); owned.Remove(v5);
+                var rex17 = MakeMesh(Rexouium16.Concat(FaceTrackingNativeKeys.AllKeys).Distinct().ToArray()); owned.Remove(rex17);
+                AssetDatabase.CreateAsset(v5, folder + "/v5.asset");
+                AssetDatabase.CreateAsset(rex17, folder + "/rex17.asset");
+                var made = new GameObject("Avatar"); owned.Add(made);
+                made.AddComponent<VRCAvatarDescriptor>();
+                var smr = new GameObject("Body").AddComponent<SkinnedMeshRenderer>();
+                smr.transform.SetParent(made.transform, false);
+                smr.sharedMesh = v5;
+                var holder = new GameObject("Native"); holder.transform.SetParent(made.transform, false);
+                holder.AddComponent(FaceTrackingNative.FindType(FaceTrackingNative.TypeFaceTracking));
+                holder.AddComponent<MyAvatarFaceTracking>().mode = FaceTrackingMode.Native;
+                FaceTrackingNative.ApplyDefaults(holder, smr, made.transform, undo: false);
+                new GameObject("Old face tracking").transform.SetParent(made.transform, false);
+                var prefab = PrefabUtility.SaveAsPrefabAsset(made, folder + "/Avatar.prefab");
+                Assert.Greater(prefab.GetComponentInChildren<MyAvatarFaceTracking>().mapped.Count, 20);
+
+                var avatar = (GameObject)PrefabUtility.InstantiatePrefab(prefab); owned.Add(avatar);
+                var body = avatar.GetComponentInChildren<SkinnedMeshRenderer>();
+                var native = avatar.transform.Find("Native").gameObject;
+                var old = avatar.transform.Find("Old face tracking").gameObject;
+                Undo.RecordObject(body, "Install");
+                body.sharedMesh = rex17;
+                PrefabUtility.RecordPrefabInstancePropertyModifications(body);
+                FaceTrackingNative.SyncNonAutoFillOverrides(native, avatar.transform, body, undo: true);
+                AvatarLeftOut.Mark(old, "face tracking", "Replace face tracking");
+                Assert.AreEqual(0, FaceTrackingNative.ReadSettings(native).KeyOverrides.Count);
+
+                PrefabUtility.MergeAllPrefabInstances(prefab);
+
+                Assert.AreEqual(0, FaceTrackingNative.ReadSettings(native).KeyOverrides.Count, "1.7 needs no mapping");
+                Assert.That(native.GetComponent<MyAvatarFaceTracking>().mapped, Is.Empty, "and My Avatar's record says it wrote none");
+                Assert.AreEqual("EditorOnly", old.tag);
+                Assert.AreEqual("face tracking", old.GetComponent<MyAvatarLeftOut>().madeWayFor);
+                Assert.AreEqual("Untagged", old.GetComponent<MyAvatarLeftOut>().previousTag);
+            }
+            finally
+            {
+                AssetDatabase.DeleteAsset(folder);
+            }
+        }
+
         // In an Inspector, Unity sizes a field as an inspector field: the slider kept that width and pushed its value
         // ("100%", "50%") past the card's edge. The slider must give way to its label and value.
         [Test]
@@ -375,8 +557,10 @@ namespace Orbiters.MyAvatar.Editor.Tests
             Assert.AreEqual(ParameterBudget.MaxSyncedBits - (120 + report.LegacyExtraBits), report.RemainingAfterLegacy);
             Assert.IsTrue(report.OverBudgetWithLegacy, "This avatar and the extra template bits exceed VRChat's 256-bit limit");
             string text = FaceTrackingSection.LegacyBitsWarningText(report);
-            StringAssert.Contains($"+{report.LegacyExtraBits}", text);
-            StringAssert.Contains("over VRChat", text);
+            // Point 8: said as an estimate before compression, never as bits "over the limit" a build would not show.
+            StringAssert.Contains(report.LegacyExtraBits + " synced bits", text);
+            StringAssert.Contains("before compression", text);
+            StringAssert.DoesNotContain("over", text);
 
             // Lips-only face costs significantly fewer extra bits than a full face.
             var lipsOnly = Rexouium16.Where(s => s.StartsWith("LipTrack_") || s.StartsWith("Grin_")).ToArray();
@@ -418,6 +602,13 @@ namespace Orbiters.MyAvatar.Editor.Tests
             var ftMachine = new AnimatorStateMachine { name = "FT_Jaw" }; owned.Add(ftMachine);
             var ftState = ftMachine.AddState("Drive");
             var ftTree = new BlendTree { name = "JawTree", blendType = BlendTreeType.Simple1D, blendParameter = "FT/v2/JawOpen" }; owned.Add(ftTree);
+            // A face tracking layer moves the face with the tracked value: the jaw opening.
+            foreach (float weight in new[] { 0f, 100f })
+            {
+                var jaw = new AnimationClip { name = "Jaw" + weight }; owned.Add(jaw);
+                AnimationUtility.SetEditorCurve(jaw, EditorCurveBinding.FloatCurve("Body", typeof(SkinnedMeshRenderer), "blendShape.JawOpen"), AnimationCurve.Constant(0, 1, weight));
+                ftTree.AddChild(jaw, weight / 100f);
+            }
             ftState.motion = ftTree;
             fx.layers = new[] { userLayer, new AnimatorControllerLayer { name = "FT_Jaw", defaultWeight = 1f, stateMachine = ftMachine } };
             desc.customizeAnimationLayers = true;

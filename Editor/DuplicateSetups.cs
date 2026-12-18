@@ -5,6 +5,7 @@ using System.Text.RegularExpressions;
 using UnityEditor;
 using UnityEditor.Animations;
 using UnityEngine;
+using Orbiters.Toolkit.Editor.VRChat;
 using VRC.SDK3.Avatars.Components;
 using VRC.SDK3.Avatars.ScriptableObjects;
 using Object = UnityEngine.Object;
@@ -84,47 +85,15 @@ namespace Orbiters.MyAvatar.Editor
             IsPackageAsset = path => global::Orbiters.MyAvatar.Editor.Locomotion.GoGoLoco.IsGoGoLocoAsset(path),
         };
 
-        // VRCFaceTracking's parameters: Unified Expressions ("v2/JawOpen", "FT/v2/EyeLidLeft"), OSCmooth's ("OSCm/..."), and
-        // the first templates' (SRanipal names: "EyesY", "LeftEyeLidExpandedSqueeze", "JawOpenSuck", "SmileSadRight", with
-        // binary parts "SmileSadRight1", "SmileSadRightNegative").
-        // "FT/" alone is a creator's folder as much as face tracking's ("FT/Hat"): only Unified Expressions under it count
-        // at once, an old name under it ("FT/JawOpen") counts as that old name.
-        private static readonly Regex UnifiedParameter = new Regex(@"^(?:FT/)?v2/|^OSCm/", RegexOptions.CultureInvariant);
-        private static readonly Regex FtFolder = new Regex(@"^FT/", RegexOptions.CultureInvariant);
-        private static readonly Regex TrackingState = new Regex(@"^(?:EyeTrackingActive|LipTrackingActive|EyeDilationEnable|FacialExpressionsDisabled?)$", RegexOptions.CultureInvariant);
-        private static readonly Regex LegacyParameter = new Regex(
-            @"^(?:(?:Left|Right|Combined)?Eyes?(?:X|Y|Lid|LidExpanded|LidExpandedSqueeze|Widen|Squeeze|Dilation|PupilDiameter|Constrict)" +
-            @"|Jaw(?:Open|X|Left|Right|Forward)\w*" +
-            @"|Mouth(?:Upper|Lower|Ape|Pout|Smile|Sad|X|Raiser|Stretch|Tightener|Press|Closed|Funnel|Pucker)\w*" +
-            @"|(?:SmileSad|SmileFrown|SmileFull)(?:Left|Right)?" +
-            @"|Cheek(?:Puff|Suck|Squint)\w*" +
-            @"|Tongue(?:Steps|LongStep\d|X|Y|Out|Roll|Up|Down|Left|Right|Twist)\w*" +
-            @"|Brows?(?:Expression|Up|Down|Inner|Outer|Pinch|Lowerer)\w*" +
-            @"|(?:Lip|Lips)(?:Suck|Funnel|Pucker)\w*" +
-            @"|NoseSneer\w*)$", RegexOptions.CultureInvariant);
-        // A binary-encoded parameter's parts: "SmileSadRight1", "…2", "…4", "…8", "…Negative".
-        private static readonly Regex BinaryPart = new Regex(@"(?:1|2|4|8|16|32|Negative)$", RegexOptions.CultureInvariant);
-
-        internal static bool IsFaceTrackingParameter(string name) =>
-            !string.IsNullOrEmpty(name) && (UnifiedParameter.IsMatch(name) || TrackingState.IsMatch(Bare(name)) || LegacyParameter.IsMatch(Legacy(name)));
-
-        private static string Bare(string name) => FtFolder.Replace(name, "");
-        private static string Legacy(string name) => BinaryPart.Replace(Bare(name), "");
+        /// <summary>A parameter of face tracking: a tracked value or a switch saying whether tracking is on (<see cref="FaceTrackingSetups"/>).</summary>
+        internal static bool IsFaceTrackingParameter(string name) => FaceTrackingSetups.Value(name) != null || FaceTrackingSetups.IsState(name);
 
         /// <summary>
-        /// Face tracking: one Unified Expressions, OSCmooth or tracking-state parameter is enough (no avatar has those for
-        /// anything else); the old names are common words, so four different ones are needed.
+        /// Face tracking: what brings VRCFaceTracking's values to the avatar (<see cref="FaceTrackingSetups"/>, the one
+        /// definition My Avatar and MCB share), found by <see cref="Orbiters.MyAvatar.Editor.FaceTracking.FaceTrackingDetection.Foreign"/>.
+        /// The family only names it in the frames.
         /// </summary>
-        internal static readonly SetupFamily FaceTracking = new SetupFamily
-        {
-            Name = "Face tracking", Word = "face tracking", ParameterWord = "face tracking parameters",
-            IsParameter = IsFaceTrackingParameter,
-            Enough = names => names.Any(n => UnifiedParameter.IsMatch(n) || TrackingState.IsMatch(Bare(n))) ||
-                              names.Where(n => LegacyParameter.IsMatch(Legacy(n))).Select(Legacy).Distinct().Count() >= 4,
-            IsPackageAsset = path => !string.IsNullOrEmpty(path) &&
-                (path.StartsWith(global::Orbiters.MyAvatar.Editor.FaceTracking.FaceTrackingDetection.PackageFolder + "/", StringComparison.Ordinal) ||
-                 path.StartsWith(global::Orbiters.MyAvatar.Editor.FaceTracking.FaceTrackingNative.PawlygonPackageFolder + "/", StringComparison.Ordinal)),
-        };
+        internal static readonly SetupFamily FaceTracking = new SetupFamily { Name = "Face tracking", Word = "face tracking" };
 
         // ---- Finding --------------------------------------------------------------------------------------------
 
@@ -150,7 +119,8 @@ namespace Orbiters.MyAvatar.Editor
         }
 
         // Prefabs of its package and VRCFury / Modular Avatar components merging its files, or merging controllers, parameters
-        // or menus made of its parameters (a creator's own copy of a template), each named by the object carrying it.
+        // or menus made of its parameters (a creator's own copy of a template), and Animators below the avatar running such a
+        // controller, each named by the object carrying it.
         private static void Components(Transform root, SetupFamily family, Transform ours, ForeignSetup found)
         {
             var carriers = new List<GameObject>();
@@ -163,23 +133,18 @@ namespace Orbiters.MyAvatar.Editor
             }
             foreach (var component in PackageUse.Components(root, reference => Carries(reference, family), ours))
                 if (!Skipped(component.transform, root, ours)) carriers.Add(Carrier(component.gameObject, root));
+            // An Animator of its own below the avatar.
+            foreach (var animator in root.GetComponentsInChildren<Animator>(true))
+                if (animator.transform != root && !Skipped(animator.transform, root, ours) && Carries(animator.runtimeAnimatorController, family))
+                    carriers.Add(Carrier(animator.gameObject, root));
             foreach (var carrier in carriers.Distinct())
                 if (!carriers.Any(other => other != carrier && carrier.transform.IsChildOf(other.transform)))
                     found.Add(family.Word + " on “" + carrier.name + "”", carrier);
         }
 
+        // Ours, left out of uploads, or another avatar's (one with its own descriptor under this one).
         private static bool Skipped(Transform transform, Transform root, Transform ours) =>
-            (ours != null && transform.IsChildOf(ours)) || IsEditorOnly(transform, root);
-
-        private static bool IsEditorOnly(Transform transform, Transform root)
-        {
-            for (var t = transform; t != null; t = t.parent)
-            {
-                if (t.CompareTag("EditorOnly")) return true;
-                if (t == root) break;
-            }
-            return false;
-        }
+            (ours != null && transform.IsChildOf(ours)) || global::Orbiters.Toolkit.Editor.VRChat.AvatarScope.LeftOut(transform, root) || !global::Orbiters.Toolkit.Editor.VRChat.AvatarScope.Of(transform, root);
 
         // The prefab a component sits in, said by the object a creator dragged on (its outermost instance below the avatar).
         private static GameObject Carrier(GameObject gameObject, Transform root)
@@ -194,7 +159,7 @@ namespace Orbiters.MyAvatar.Editor
             if (family.IsPackageAsset(AssetDatabase.GetAssetPath(reference))) return true;
             switch (reference)
             {
-                case AnimatorController controller: return family.Enough(Read(controller, family).Names);
+                case AnimatorController controller: return Read(controller, family).SetsUp;
                 case VRCExpressionParameters parameters: return family.Enough(Names(parameters, family));
                 case VRCExpressionsMenu menu: return MenuControls(menu, family) >= family.MenuControls;
                 default: return false;
@@ -213,7 +178,7 @@ namespace Orbiters.MyAvatar.Editor
                 string type = layer.type.ToString();
                 if (family.IsPackageAsset(AssetDatabase.GetAssetPath(controller))) { own.Add(type); continue; }
                 var read = Read(controller, family);
-                if (!family.Enough(read.Names)) continue;
+                if (!read.SetsUp) continue;
                 (read.Layers > 0 ? merged : parametersOnly).Add(type);
             }
             if (own.Count > 0) found.Add(family.Word + "’s own " + Join(own) + (own.Count == 1 ? " controller" : " controllers") + " in the playable layers", descriptor.gameObject);
@@ -258,6 +223,8 @@ namespace Orbiters.MyAvatar.Editor
             public List<string> Names = new List<string>();
             /// <summary>How many of the controller's layers read the family's parameters.</summary>
             public int Layers;
+            /// <summary>Whether it is the family's setup: its parameters are enough.</summary>
+            public bool SetsUp;
         }
 
         // What a controller has of each family, read again only once it changed (its dirty count).
@@ -276,6 +243,7 @@ namespace Orbiters.MyAvatar.Editor
             if (read.Names.Count > 0)
                 foreach (var layer in controller.layers ?? Array.Empty<AnimatorControllerLayer>())
                     if (layer.stateMachine != null && ReadsParameter(layer.stateMachine, family.IsParameter, new HashSet<Object>())) read.Layers++;
+            read.SetsUp = read.Names.Count > 0 && family.Enough(read.Names);
             Reads[key] = (dirty, read);
             return read;
         }

@@ -57,12 +57,16 @@ namespace Orbiters.MyAvatar.Editor.FaceTracking
     /// </summary>
     internal static class FaceTrackingNames
     {
-        // Each row: the names the templates use for one movement, then other names avatars give it, best first.
+        // Each row: the names the templates use for one movement, then other names avatars give it, best first. A shape
+        // for both eyes or brows ("EyesWide", "EyeSquint", "BrowUp", "PupilsBig") serves each side after that side's own,
+        // as VRChat's own face tracking auto-fill does, except the lids closing and following the look ("Blink",
+        // "EyesClosed", "LookUp", "LookDown"): those are the descriptor's eyelids, which already close and follow the eyes
+        // from eye tracking; matched as one eye's, native face tracking would take the lids over and drop the look follow.
         private static readonly (string templates, string aliases)[] Rows =
         {
             ("EyeClosed{S}|eyeBlink{S}|Eye_{S}_Blink", "EyeClosed{S}|Blink{S}|EyeBlink{S}|EyeClose{S}|EyesClosed{S}"),
-            ("EyeWide{S}|eyeWide{S}|Eye_{S}_Wide", "EyeWide{S}|EyesWide{S}"),
-            ("EyeSquint{S}|eyeSquint{S}|Eye_{S}_squeeze", "EyeSquint{S}|EyeSqueeze{S}|EyesSqueeze{S}|EyeSquint"),
+            ("EyeWide{S}|eyeWide{S}|Eye_{S}_Wide", "EyeWide{S}|EyesWide{S}|EyeWide|EyesWide"),
+            ("EyeSquint{S}|eyeSquint{S}|Eye_{S}_squeeze", "EyeSquint{S}|EyeSqueeze{S}|EyesSqueeze{S}|EyeSquint|EyeSqueeze|EyesSqueeze|EyesSquint"),
             ("EyeLookUp{S}|eyeLookUp{S}|Eye_{S}_Up", "EyeLookUp{S}|EyeUp{S}|LookUp{S}"),
             ("EyeLookDown{S}|eyeLookDown{S}|Eye_{S}_Down", "EyeLookDown{S}|EyeDown{S}|LookDown{S}"),
             // In looks toward the nose: the left eye looking right.
@@ -70,10 +74,10 @@ namespace Orbiters.MyAvatar.Editor.FaceTracking
             ("EyeLookInRight|eyeLookInRight|Eye_Right_Left", "EyeLookInRight|EyeLookIn_R|EyeLookLeft_R|LookLeft_R"),
             ("EyeLookOutLeft|eyeLookOutLeft|Eye_Left_Left", "EyeLookOutLeft|EyeLookOut_L|EyeLookLeft_L|LookLeft_L"),
             ("EyeLookOutRight|eyeLookOutRight|Eye_Right_Right", "EyeLookOutRight|EyeLookOut_R|EyeLookRight_R|LookRight_R"),
-            ("EyeDilation{S}|Eye_{S}_Dilation", "EyeDilation{S}|PupilsBig{S}|PupilDilation{S}|PupilBig{S}|EyeDilation|PupilsBig|PupilDilation"),
-            ("EyeConstrict{S}|Eye_{S}_Constrict", "EyeConstrict{S}|PupilsSmall{S}|PupilConstrict{S}|PupilSmall{S}|EyeConstrict|PupilsSmall|PupilConstrict"),
-            ("EyeDilation", "EyeDilation|PupilsBig|PupilDilation"),
-            ("EyeConstrict", "EyeConstrict|PupilsSmall|PupilConstrict"),
+            ("EyeDilation{S}|Eye_{S}_Dilation", "EyeDilation{S}|PupilsBig{S}|PupilDilation{S}|PupilBig{S}|EyeDilation|PupilsBig|PupilDilation|DilatePupil"),
+            ("EyeConstrict{S}|Eye_{S}_Constrict", "EyeConstrict{S}|PupilsSmall{S}|PupilConstrict{S}|PupilSmall{S}|EyeConstrict|PupilsSmall|PupilConstrict|NarrowPupil|ConstrictPupil"),
+            ("EyeDilation", "EyeDilation|PupilsBig|PupilDilation|DilatePupil"),
+            ("EyeConstrict", "EyeConstrict|PupilsSmall|PupilConstrict|NarrowPupil|ConstrictPupil"),
             ("BrowLowerer{S}|BrowDown{S}|browDown{S}", "BrowLowerer{S}|BrowDown{S}|BrowLower{S}|BrowAngry{S}|BrowDown"),
             ("BrowPinch{S}", "BrowPinch{S}|BrowDown{S}|BrowLower{S}|BrowAngry{S}|BrowDown"),
             ("BrowInnerUp{S}", "BrowInnerUp{S}|BrowInnerUp|BrowUp{S}|BrowUp|BrowsUp|BrowInnerRaise"),

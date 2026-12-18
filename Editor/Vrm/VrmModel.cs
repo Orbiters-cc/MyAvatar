@@ -303,7 +303,7 @@ namespace Orbiters.MyAvatar.Editor.Vrm
         // One-eye blinks and emotions from the face's shape names.
         private void ReadFace(GameObject root)
         {
-            var face = FaceTrackingDetection.Face(root.transform) as SkinnedMeshRenderer;
+            var face = Orbiters.Toolkit.Editor.VRChat.FaceTrackingFit.Face(root.transform) as SkinnedMeshRenderer;
             if (face == null || face.sharedMesh == null) return;
             var mesh = face.sharedMesh;
             var names = Enumerable.Range(0, mesh.blendShapeCount).Select(mesh.GetBlendShapeName).ToList();

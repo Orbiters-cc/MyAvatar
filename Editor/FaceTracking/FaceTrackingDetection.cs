@@ -23,7 +23,7 @@ namespace Orbiters.MyAvatar.Editor.FaceTracking
         public FaceTrackingPart Eyes = new FaceTrackingPart("Eyes"), Mouth = new FaceTrackingPart("Mouth");
         /// <summary>The setup My Avatar put on this avatar, if any (Native or Legacy).</summary>
         public MyAvatarFaceTracking Ours;
-        /// <summary>Another face tracking setup found on the avatar (what it is), or null.</summary>
+        /// <summary>Another face tracking setup found on the avatar (what it is, native first), or null.</summary>
         public string Existing;
         public GameObject ExistingObject;
         /// <summary>
@@ -32,8 +32,17 @@ namespace Orbiters.MyAvatar.Editor.FaceTracking
         /// <see cref="Ours"/>, the avatar has face tracking twice.
         /// </summary>
         public ForeignSetup Foreign = new ForeignSetup();
+        /// <summary>
+        /// How the face tracking on the avatar fits <see cref="Face"/> (<see cref="FaceTrackingFit.Of"/>: what MCB's warning
+        /// after an install shows too): null when there is none, or it moves no shape of the face.
+        /// </summary>
+        public FaceTrackingFit Fit;
+        /// <summary>Setups My Avatar left out of uploads for its own face tracking (made for another body).</summary>
+        public List<GameObject> LeftOut = new List<GameObject>();
         /// <summary>Whether <see cref="Existing"/> is a legacy OSC setup that can be migrated to native face tracking.</summary>
         public bool ExistingIsLegacy;
+        /// <summary>Whether a setup on the avatar (not My Avatar's) is made of Adjerry91's templates: its prefab, controllers or parameters.</summary>
+        public bool ExistingIsAdjerry;
         /// <summary>Whether <see cref="Existing"/> is already VRChat native face tracking (Pawlygon or descriptor).</summary>
         public bool ExistingIsNative;
         /// <summary>How many of VRChat's 102 native Unified Expressions keys resolve on <see cref="Face"/>.</summary>
@@ -80,8 +89,6 @@ namespace Orbiters.MyAvatar.Editor.FaceTracking
         /// <summary>The installed templates' version, or null.</summary>
         internal static string TemplatesVersion => UnityEditor.PackageManager.PackageInfo.FindForAssetPath(PackageFolder)?.version;
         internal const string Credit = "Face tracking blendshapes are animated by Adjerry91’s Face Tracking Templates";
-        // VRCFaceTracking's parameters: "v2/JawOpen", "FT/v2/EyeLidLeft", and the tracking state flags.
-        private static readonly Regex TrackingParameter = new Regex(@"^(?:FT/)?v2/", RegexOptions.CultureInvariant);
 
         internal static bool TemplatesInstalled => AssetDatabase.IsValidFolder(PackageFolder);
 
@@ -89,12 +96,18 @@ namespace Orbiters.MyAvatar.Editor.FaceTracking
         {
             var report = new FaceTrackingReport();
             if (root == null) return report;
-            report.Ours = root.GetComponentsInChildren<MyAvatarFaceTracking>(true)
-                .FirstOrDefault(m => m != null && !FaceTrackingNative.IsEditorOnly(m.transform, root));
-            report.Existing = ExistingSetup(root, report.Ours, out report.ExistingObject, out report.ExistingIsNative, out report.ExistingIsLegacy);
-            report.Foreign = Foreign(root, report.Ours);
-            report.Face = Face(root);
+            report.Ours = AvatarScope.Components<MyAvatarFaceTracking>(root)
+                .FirstOrDefault(m => m != null && !AvatarScope.LeftOut(m.transform, root));
+            var setups = Setups(root, report.Ours);
+            var others = FaceTrackingReplace.Others(root);
+            report.Existing = ExistingSetup(root, setups, others, out report.ExistingObject, out report.ExistingIsNative, out report.ExistingIsLegacy);
+            report.Foreign = Foreign(root, setups, others);
+            report.ExistingIsAdjerry = setups.Any(FromAdjerry);
+            report.LeftOut = FaceTrackingReplace.LeftOut(root);
+            report.Face = FaceTrackingFit.Face(root);
             if (report.Face == null) return report;
+            // How what brings tracked values fits the face: the verdict MCB's warning after an install shows too.
+            report.Fit = FaceTrackingFit.Of(root, report.Face);
             var rawShapes = Shapes(report.Face.sharedMesh).ToList();
             var shapes = FaceTrackingNames.Index(rawShapes);
             var ours = report.Ours != null && report.Ours.mode == FaceTrackingMode.Legacy ? FaceTrackingStandard.Find(report.Ours.standard) : null;
@@ -211,95 +224,92 @@ namespace Orbiters.MyAvatar.Editor.FaceTracking
             return Features(eyes.Found > 0, mouth.Found > 0);
         }
 
-        /// <summary>The mesh with the face: the one lip sync uses, else "Body", else the one with the most blendshapes.</summary>
-        internal static SkinnedMeshRenderer Face(Transform root)
-        {
-            var descriptor = root.GetComponent<VRCAvatarDescriptor>();
-            var viseme = descriptor != null ? descriptor.VisemeSkinnedMesh : null;
-            if (viseme != null && viseme.sharedMesh != null && viseme.sharedMesh.blendShapeCount > 0) return viseme;
-            var renderers = root.GetComponentsInChildren<SkinnedMeshRenderer>(true).Where(r => r.sharedMesh != null && r.sharedMesh.blendShapeCount > 0).ToList();
-            return renderers.FirstOrDefault(r => r.name == "Body") ?? renderers.OrderByDescending(r => r.sharedMesh.blendShapeCount).FirstOrDefault();
-        }
-
         internal static IEnumerable<string> Shapes(Mesh mesh)
         {
             for (int i = 0; mesh != null && i < mesh.blendShapeCount; i++) yield return mesh.GetBlendShapeName(i);
         }
 
-        /// <summary>Every sign of a face tracking setup on <paramref name="root"/> that is not <paramref name="ours"/>.</summary>
-        internal static ForeignSetup Foreign(Transform root, MyAvatarFaceTracking ours)
+        /// <summary>
+        /// The face tracking setups of <paramref name="root"/> that are not <paramref name="ours"/> (<see cref="FaceTrackingSetups"/>):
+        /// what brings tracking to the avatar, not what reads it. Native face tracking turned on in the descriptor is ours
+        /// once My Avatar's face tracking is on.
+        /// </summary>
+        internal static List<FaceTrackingSetups.Setup> Setups(Transform root, MyAvatarFaceTracking ours)
         {
             var skip = ours != null ? ours.transform : null;
-            var found = DuplicateSetups.Find(root, DuplicateSetups.FaceTracking, skip);
+            return FaceTrackingSetups.Find(root).Where(s => (skip == null || !s.Object.transform.IsChildOf(skip)) &&
+                                                            !(ours != null && s.Native && s.By is VRCAvatarDescriptor)).ToList();
+        }
+
+        /// <summary>Every face tracking setup on <paramref name="root"/> that is not <paramref name="ours"/>, each said with the object bringing it.</summary>
+        internal static ForeignSetup Foreign(Transform root, MyAvatarFaceTracking ours) => Foreign(root, Setups(root, ours), FaceTrackingReplace.Others(root));
+
+        private static ForeignSetup Foreign(Transform root, List<FaceTrackingSetups.Setup> setups, List<GameObject> others)
+        {
+            var found = new ForeignSetup();
             if (root == null) return found;
-            // Pawlygon's components unpacked from its prefab, and native face tracking set on the descriptor by hand.
-            var pawlygon = FaceTrackingNative.FindExternalPawlygon(root, skip);
-            if (pawlygon != null && !DuplicateSetups.FaceTracking.IsPackageAsset(PrefabUtility.GetPrefabAssetPathOfNearestInstanceRoot(pawlygon.gameObject)))
-                found.Add("Pawlygon native face tracking on “" + pawlygon.name + "”", pawlygon.gameObject);
-            if (ours == null && FaceTrackingNative.HasDescriptorNativeSetup(root.GetComponent<VRCAvatarDescriptor>()))
-                found.Add("native face tracking turned on in the avatar descriptor", root.gameObject);
+            foreach (var setup in setups)
+            {
+                // Parts of one template going as one are said as that template, once.
+                if (Whole(setup, others, root) is GameObject whole) found.Add("face tracking on “" + whole.name + "”", whole);
+                // The avatar's own (its descriptor, a component on its root object) has no object of its own to select.
+                else found.Add(Said(setup, root), setup.Object != root.gameObject ? setup.Object : null);
+            }
             return found;
         }
 
-        // Native setups (external Pawlygon or direct descriptor enableFaceTracking), Adjerry91's / Pawlygon 1.x templates,
-        // or VRCFaceTracking parameters already in the avatar's menu parameters or FX controller.
-        private static string ExistingSetup(Transform root, MyAvatarFaceTracking ours, out GameObject found, out bool isNative, out bool isLegacy)
+        // What leaving a setup out leaves out when it is part of a template going as one (FaceTrackingReplace.Others), else null.
+        private static GameObject Whole(FaceTrackingSetups.Setup setup, List<GameObject> others, Transform root) =>
+            setup.Native ? null : others.FirstOrDefault(o => o != root.gameObject && o != setup.Object && setup.Object.transform.IsChildOf(o.transform));
+
+        // A setup as the frames say it: "Pawlygon native face tracking on “X”", "face tracking on “X”", "22 tracked values in
+        // “Params” read by the FX controller".
+        private static string Said(FaceTrackingSetups.Setup setup, Transform root)
         {
-            isNative = false; isLegacy = false; found = null;
-            var skip = ours != null ? ours.transform : null;
-
-            var pawlygon = FaceTrackingNative.FindExternalPawlygon(root, skip);
-            if (pawlygon != null)
-            {
-                found = pawlygon.gameObject;
-                isNative = true;
-                return "Pawlygon native face tracking on “" + found.name + "”";
-            }
-
-            var descriptor = root.GetComponent<VRCAvatarDescriptor>();
-            if (ours == null && FaceTrackingNative.HasDescriptorNativeSetup(descriptor))
-            {
-                found = descriptor.gameObject;
-                isNative = true;
-                return "VRChat native face tracking on the avatar descriptor";
-            }
-
-            found = PackageUse.Prefab(root, IsTemplateAsset, skip);
-            if (found != null && !FaceTrackingNative.IsEditorOnly(found.transform, root))
-            {
-                isLegacy = true;
-                return found.name.IndexOf("Pawlygon", StringComparison.OrdinalIgnoreCase) >= 0
-                    ? "Pawlygon VRCFT 1.x template “" + found.name + "”"
-                    : "Adjerry91’s template “" + found.name + "”";
-            }
-            found = null;
-
-            var component = PackageUse.Component(root, IsTemplateAsset, skip);
-            if (component != null && !FaceTrackingNative.IsEditorOnly(component.transform, root))
-            {
-                found = component.gameObject;
-                isLegacy = true;
-                return "a legacy face tracking template on “" + component.name + "”";
-            }
-
-            if (descriptor == null) return null;
-            if (descriptor.expressionParameters != null && descriptor.expressionParameters.parameters != null &&
-                descriptor.expressionParameters.parameters.Any(p => p != null && TrackingParameter.IsMatch(p.name ?? "")))
-            {
-                isLegacy = true;
-                return "VRCFaceTracking parameters in “" + descriptor.expressionParameters.name + "”";
-            }
-            var fx = (descriptor.baseAnimationLayers ?? Array.Empty<VRCAvatarDescriptor.CustomAnimLayer>())
-                .FirstOrDefault(l => l.type == VRCAvatarDescriptor.AnimLayerType.FX).animatorController as AnimatorController;
-            if (fx != null && fx.parameters.Any(p => TrackingParameter.IsMatch(p.name)))
-            {
-                isLegacy = true;
-                return "VRCFaceTracking parameters in the FX controller “" + fx.name + "”";
-            }
-            return null;
+            if (setup.Native)
+                return setup.By is VRCAvatarDescriptor ? "native face tracking turned on in the avatar descriptor"
+                    : setup.Kind == "Pawlygon native face tracking" ? "Pawlygon native face tracking on “" + setup.Object.name + "”"
+                    : "native face tracking in the VRCFury Full Controller on “" + setup.Object.name + "”";
+            if (setup.By is VRCAvatarDescriptor)
+                return setup.Values.Count + " tracked values in “" + setup.Parameters.name + "” read by " +
+                       AvatarLeftOut.And(setup.Controllers.Select(c => "“" + c.name + "”").ToList()) + (setup.Controllers.Count == 1 ? "" : " controllers");
+            return "face tracking on “" + setup.Object.name + "”";
         }
 
-        private static bool IsTemplateAsset(string path) => !string.IsNullOrEmpty(path) &&
+        // The first setup found: native first (Pawlygon's, or set on the descriptor), else what brings tracked values (a
+        // template, a creator's VRCFury or Modular Avatar setup, the avatar's own parameters).
+        private static string ExistingSetup(Transform root, List<FaceTrackingSetups.Setup> setups, List<GameObject> others, out GameObject found, out bool isNative, out bool isLegacy)
+        {
+            var setup = setups.FirstOrDefault(s => s.Native) ?? setups.FirstOrDefault();
+            isNative = setup != null && setup.Native; isLegacy = setup != null && !setup.Native;
+            // The avatar's own (its descriptor, a component on its root object) has no object of its own to select.
+            found = setup != null && setup.Object != root.gameObject ? setup.Object : null;
+            if (setup == null) return null;
+            if (setup.Native)
+                return setup.By is VRCAvatarDescriptor ? "VRChat native face tracking on the avatar descriptor" : Said(setup, root);
+            if (setup.By is VRCAvatarDescriptor) return "VRCFaceTracking parameters in “" + setup.Parameters.name + "”";
+            // A part of a template going as one is said as that template.
+            var shown = Whole(setup, others, root) ?? setup.Object;
+            found = shown;
+            string prefab = PrefabUtility.GetPrefabAssetPathOfNearestInstanceRoot(shown);
+            if (IsTemplateAsset(prefab))
+                return prefab.StartsWith(FaceTrackingNative.PawlygonPackageFolder + "/", StringComparison.Ordinal)
+                    ? "Pawlygon VRCFT 1.x template “" + shown.name + "”"
+                    : "Adjerry91’s template “" + shown.name + "”";
+            return "face tracking brought by “" + shown.name + "”" + (shown == root.gameObject ? " itself" : "");
+        }
+
+        // Made of Adjerry91's templates: its prefab, a controller or its parameters are the package's files.
+        private static bool FromAdjerry(FaceTrackingSetups.Setup setup)
+        {
+            bool Adjerry(string path) => !string.IsNullOrEmpty(path) && path.StartsWith(PackageFolder + "/", StringComparison.Ordinal);
+            return !setup.Native && (Adjerry(PrefabUtility.GetPrefabAssetPathOfNearestInstanceRoot(setup.Object)) ||
+                                     setup.Controllers.Any(c => Adjerry(AssetDatabase.GetAssetPath(c))) ||
+                                     setup.Parameters != null && Adjerry(AssetDatabase.GetAssetPath(setup.Parameters)));
+        }
+
+        /// <summary>One of the template packages' files: Adjerry91's templates, Pawlygon's deprecated 1.x ones.</summary>
+        internal static bool IsTemplateAsset(string path) => !string.IsNullOrEmpty(path) &&
             (path.StartsWith(PackageFolder + "/", StringComparison.Ordinal) ||
              path.StartsWith(FaceTrackingNative.PawlygonPackageFolder + "/Deprecated/", StringComparison.Ordinal));
     }

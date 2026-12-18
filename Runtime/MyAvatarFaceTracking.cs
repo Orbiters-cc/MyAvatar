@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using UnityEngine;
 using VRC.SDKBase;
 
@@ -59,5 +60,18 @@ namespace Orbiters.MyAvatar
         [Range(0.5f, 2f)] public float trackingStrength = 1f;
         [Tooltip("Enable Pawlygon's Pupil Emulation component at upload (adds 1–3 synced bits when the avatar has pupil blendshapes).")]
         public bool pupilEmulation = false;
+        /// <summary>
+        /// The native mappings (Pawlygon's key overrides) My Avatar wrote for the face: worked out again for the face whenever
+        /// the body changes. Mappings the person set themselves are not here and stay.
+        /// </summary>
+        [HideInInspector] public List<FaceTrackingMapping> mapped = new List<FaceTrackingMapping>();
+    }
+
+    /// <summary>A native tracking key and the face's blendshape it moves.</summary>
+    [Serializable]
+    public struct FaceTrackingMapping
+    {
+        public string key;
+        public string blendshape;
     }
 }

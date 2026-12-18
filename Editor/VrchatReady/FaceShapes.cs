@@ -1,8 +1,8 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
-using System.Text.RegularExpressions;
 using Orbiters.MyAvatar.Editor.FaceTracking;
+using Orbiters.Toolkit.Editor.VRChat.BlendShapes;
 
 namespace Orbiters.MyAvatar.Editor.VrchatReady
 {
@@ -15,7 +15,7 @@ namespace Orbiters.MyAvatar.Editor.VrchatReady
     internal static class FaceShapes
     {
         /// <summary>VRChat's visemes in the descriptor's order.</summary>
-        internal static readonly string[] Visemes = { "sil", "PP", "FF", "TH", "DD", "kk", "CH", "SS", "nn", "RR", "aa", "E", "ih", "oh", "ou" };
+        internal static readonly string[] Visemes = VisemeShapes.Visemes;
 
         /// <summary>The five vowels, as VRM names them.</summary>
         internal static readonly string[] Vowels = { "A", "I", "U", "E", "O" };
@@ -79,18 +79,11 @@ namespace Orbiters.MyAvatar.Editor.VrchatReady
             return result;
         }
 
-        // VRChat's viseme names as avatars write them: "vrc.v_aa", "v_aa", "AA_V_AA" (Rexouium sorts them first), "Viseme_aa";
-        // the E viseme is often "ee". The "v" must start a word: "Curve" isn't a viseme.
-        private static readonly Regex[] VisemePatterns = Visemes
-            .Select(v => new Regex(@"(?:^|[^a-z0-9])(?:vrc[._ -]?)?(?:v|viseme)[._ -]?(?:" + (v == "E" ? "ee?" : v.ToLowerInvariant()) + ")$",
-                RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)).ToArray();
-
         // The viseme each vowel is in VRChat's names: aa, ih, ou, E, oh.
         private static readonly int[] VowelViseme = { 10, 12, 14, 11, 13 };
 
         /// <summary>The face's shape named as VRChat's viseme <paramref name="viseme"/> (the descriptor's order), or null.</summary>
-        internal static string Viseme(IList<string> names, int viseme) =>
-            (names ?? Array.Empty<string>()).Where(n => n != null && VisemePatterns[viseme].IsMatch(n)).OrderBy(n => n.Length).FirstOrDefault();
+        internal static string Viseme(IList<string> names, int viseme) => VisemeShapes.Find(names, viseme);
 
         /// <summary>The face's shape for one vowel (<see cref="A"/>...), or null: by a vowel's name, else by VRChat's viseme name.</summary>
         internal static string Vowel(IList<string> names, int vowel) => Find(Index(names), VowelNames[vowel], VowelEndings[vowel]) ?? Viseme(names, VowelViseme[vowel]);

@@ -8,6 +8,7 @@ using VRC.SDK3.Avatars.Components;
 using VRC.SDK3.Avatars.ScriptableObjects;
 using VRC.SDKBase.Editor.BuildPipeline;
 using Orbiters.Toolkit.Editor.Animations;
+using Orbiters.Toolkit.Editor.VRChat;
 using Orbiters.Toolkit.Editor.VRChat.Attachments;
 using Orbiters.Toolkit.Editor.VRChat.Build;
 using Object = UnityEngine.Object;
@@ -15,8 +16,9 @@ using Object = UnityEngine.Object;
 namespace Orbiters.MyAvatar.Editor.FaceTracking
 {
     /// <summary>
-    /// Finishes the face tracking template My Avatar set up, on the build copy only, once VRCFury has merged it into the FX
-    /// controller (VRCFury's own copy):
+    /// Finishes the face tracking template My Avatar set up, on the build copy only: its own controllers before VRCFury merges
+    /// them (so VRCFury's Blendshape Optimizer keeps the shapes they animate, <see cref="PrepareTemplate"/>), the avatar's
+    /// layers once merged into the FX controller (VRCFury's own copy):
     /// <list type="bullet">
     /// <item>blendshapes the template animates under its standard's names animate the face's own shapes for them
     /// (<see cref="FaceTrackingNames"/>), so an avatar named its own way tracks without renaming anything;</item>
@@ -44,6 +46,10 @@ namespace Orbiters.MyAvatar.Editor.FaceTracking
             public FaceTrackingSmoothing Smoothing; public bool Expressive;
             /// <summary>The template's parameters of the features others don't see.</summary>
             public HashSet<string> Removed;
+            /// <summary>The template's curves renamed to the face's own shapes before VRCFury.</summary>
+            public int Renamed;
+            /// <summary>What <see cref="PrepareTemplate"/> tuned, for the build's log.</summary>
+            public string Tuned = "", Paced = "";
 
             private HashSet<string> shapes;
             private Dictionary<string, string> index;
@@ -142,7 +148,7 @@ namespace Orbiters.MyAvatar.Editor.FaceTracking
 
             public bool OnPreprocessAvatar(GameObject avatar)
             {
-                var marker = avatar.GetComponentsInChildren<MyAvatarFaceTracking>(true).FirstOrDefault(m => !FaceTrackingNative.IsEditorOnly(m.transform, avatar.transform));
+                var marker = avatar.GetComponentsInChildren<MyAvatarFaceTracking>(true).FirstOrDefault(m => !AvatarScope.LeftOut(m.transform, avatar.transform));
                 var planned = BuildContext.For(avatar).State<Planned>();
                 planned.Plan = null;
                 if (marker == null || marker.mode == FaceTrackingMode.Native) return true;
@@ -162,9 +168,11 @@ namespace Orbiters.MyAvatar.Editor.FaceTracking
                 if (!FaceTrackingSetup.PointBody(marker.gameObject, facePath, undo: false))
                     Debug.LogWarning("[My Avatar] Face tracking: this template version has no path rewrite to point it at “" + facePath + "”.");
                 var standard = FaceTrackingStandard.Find(marker.standard);
-                if (standard != null)
-                    planned.Plan = new Plan
+                if (standard == null) return true;
+                var (renamed, tuning, paced) = PrepareTemplate(marker.gameObject, facePath, face.sharedMesh, marker.expressiveMouth, marker.smoothing);
+                planned.Plan = new Plan
                     {
+                        Renamed = renamed, Tuned = tuning != null ? tuning.ToString() : "", Paced = paced,
                         Standard = standard, FacePath = facePath, Face = face.sharedMesh, Root = avatar.transform,
                         Smoothing = marker.smoothing, Expressive = marker.expressiveMouth,
                         // A part of the face without its shapes (eyes on a face made for lip tracking) costs no bits.
@@ -223,16 +231,17 @@ namespace Orbiters.MyAvatar.Editor.FaceTracking
                     Debug.LogWarning("[My Avatar] Face tracking: the FX controller “" + (fx != null ? fx.name : "") + "” could not be copied for this build, so its blendshape names and gestures were left as they are.");
                     return true;
                 }
-                var (renamed, gated, quieted, tuned, paced) = Build(fx, plan.Standard, plan.FacePath, plan.Face, plan.Root, plan.Expressive, plan.Smoothing);
+                var (renamed, gated, quieted) = Finish(fx, plan);
                 string settings = Configure(descriptor, StartingSmoothing(plan.Smoothing), plan.Removed);
-                Debug.Log($"[My Avatar] Face tracking ({plan.Standard.Label}): {renamed} template blendshape curves animate this face's own shapes, {gated} expression layers wait while tracking, {quieted} other gesture states leave the tracked mouth alone. {tuned} {paced} {settings}");
+                Debug.Log($"[My Avatar] Face tracking ({plan.Standard.Label}): {renamed + plan.Renamed} template blendshape curves animate this face's own shapes, {gated} expression layers wait while tracking, {quieted} other gesture states leave the tracked mouth alone. {plan.Tuned} {plan.Paced} {settings}");
                 return true;
             }
         }
 
         /// <summary>
-        /// Everything a build changes in <paramref name="fx"/> (VRCFury's copy, or the face tracking test's): <see cref="Finish"/>,
-        /// <see cref="Tune"/> and <see cref="Pace"/>, in one <see cref="ControllerEdits.Batch"/>. Each state, transition, blend
+        /// Everything an upload changes, on one merged <paramref name="fx"/> (the face tracking test's; an upload does the
+        /// template's part before VRCFury, <see cref="PrepareTemplate"/>): the names, <see cref="Tune"/>, <see cref="Pace"/>
+        /// and <see cref="Gate"/>, in one <see cref="ControllerEdits.Batch"/>. Each state, transition, blend
         /// tree or played clip changed would otherwise rebuild the whole merged controller, the avatar's biggest; in the batch
         /// it is rebuilt once. The layers are read before it, no layer is added or removed, and the parameters are written
         /// once (inside the batch: a parameter list written there costs no rebuild of its own).
@@ -244,9 +253,11 @@ namespace Orbiters.MyAvatar.Editor.FaceTracking
             var layers = new FxLayers(fx);
             using (ControllerEdits.Batch(new[] { fx }))
             {
-                var (renamed, gated, quieted) = Finish(layers, plan);
+                // As at upload: the template renamed and tuned (before VRCFury there), then the avatar's layers gated.
+                int renamed = Rename(layers, plan);
                 var tuning = Tune(layers, plan, expressive, MouthSlowdown(smoothing));
                 string paced = Pace(layers, smoothing);
+                int gated = Gate(layers, plan, out int quieted);
                 layers.WriteParameters();
                 return (renamed, gated, quieted, tuning, paced);
             }
@@ -262,6 +273,18 @@ namespace Orbiters.MyAvatar.Editor.FaceTracking
             var result = Finish(layers, new Plan { Standard = standard, FacePath = facePath, Face = face, Root = root });
             layers.WriteParameters();
             return result;
+        }
+
+        // After VRCFury: the merged FX, in one batch (the template was renamed and tuned before, PrepareTemplate).
+        private static (int renamed, int gated, int quieted) Finish(AnimatorController fx, Plan plan)
+        {
+            var layers = new FxLayers(fx);
+            using (ControllerEdits.Batch(new[] { fx }))
+            {
+                var result = Finish(layers, plan);
+                layers.WriteParameters();
+                return result;
+            }
         }
 
         private static (int renamed, int gated, int quieted) Finish(FxLayers fx, Plan plan)
@@ -335,8 +358,6 @@ namespace Orbiters.MyAvatar.Editor.FaceTracking
 
         private static int Rename(FxLayers fx, Plan plan)
         {
-            var mesh = plan.Shapes;
-            var index = plan.Index;
             var done = new Dictionary<Motion, Motion>();
             int renamed = 0;
             Motion Visit(Motion motion)
@@ -346,27 +367,11 @@ namespace Orbiters.MyAvatar.Editor.FaceTracking
                 result = motion;
                 if (motion is AnimationClip clip)
                 {
-                    var moves = AnimationUtility.GetCurveBindings(clip)
-                        .Where(b => b.path == plan.FacePath && b.type == typeof(SkinnedMeshRenderer) && b.propertyName.StartsWith("blendShape.", StringComparison.Ordinal))
-                        .Select(b => (binding: b, shape: FaceTrackingNames.Resolve(b.propertyName.Substring(11), index)))
-                        .Where(m => !mesh.Contains(m.binding.propertyName.Substring(11)) && m.shape != null).ToList();
+                    var moves = Moves(clip, path => path == plan.FacePath, plan);
                     if (moves.Count > 0)
                     {
                         var owned = Own(clip, fx.Controller);
-                        var existing = new HashSet<string>(AnimationUtility.GetCurveBindings(owned).Select(b => b.path + "|" + b.propertyName));
-                        var targets = new List<EditorCurveBinding>();
-                        var curves = new List<AnimationCurve>();
-                        foreach (var (binding, shape) in moves)
-                        {
-                            var target = EditorCurveBinding.FloatCurve(binding.path, typeof(SkinnedMeshRenderer), "blendShape." + shape);
-                            // The face's own animation of that shape wins. A target is a shape of the face, a moved curve
-                            // never is: no curve is both.
-                            if (existing.Add(target.path + "|" + target.propertyName)) { targets.Add(target); curves.Add(AnimationUtility.GetEditorCurve(owned, binding)); }
-                            renamed++;
-                        }
-                        // All of a clip's curves at once: set one by one, each rebuilds the clip.
-                        AnimationUtility.SetEditorCurves(owned, moves.Select(m => m.binding).ToArray(), new AnimationCurve[moves.Count]);
-                        if (targets.Count > 0) AnimationUtility.SetEditorCurves(owned, targets.ToArray(), curves.ToArray());
+                        renamed += Move(owned, moves);
                         result = owned;
                     }
                 }
@@ -391,6 +396,98 @@ namespace Orbiters.MyAvatar.Editor.FaceTracking
                     if (motion != state.motion) state.motion = motion;
                 }
             return renamed;
+        }
+
+        // The template's blendshape curves on the face (paths <paramref name="onFace"/> says are the face's) whose shape the
+        // face lacks, with the face's own shape for each.
+        private static List<(EditorCurveBinding binding, string shape)> Moves(AnimationClip clip, Func<string, bool> onFace, Plan plan) =>
+            AnimationUtility.GetCurveBindings(clip)
+                .Where(b => onFace(b.path) && b.type == typeof(SkinnedMeshRenderer) && b.propertyName.StartsWith("blendShape.", StringComparison.Ordinal))
+                .Select(b => (binding: b, shape: FaceTrackingNames.Resolve(b.propertyName.Substring(11), plan.Index)))
+                .Where(m => !plan.Shapes.Contains(m.binding.propertyName.Substring(11)) && m.shape != null).ToList();
+
+        // Renames <paramref name="moves"/> in <paramref name="clip"/> (build data): how many curves animate the face's shapes now.
+        private static int Move(AnimationClip clip, List<(EditorCurveBinding binding, string shape)> moves)
+        {
+            var existing = new HashSet<string>(AnimationUtility.GetCurveBindings(clip).Select(b => b.path + "|" + b.propertyName));
+            var targets = new List<EditorCurveBinding>();
+            var curves = new List<AnimationCurve>();
+            foreach (var (binding, shape) in moves)
+            {
+                var target = EditorCurveBinding.FloatCurve(binding.path, typeof(SkinnedMeshRenderer), "blendShape." + shape);
+                // The face's own animation of that shape wins. A target is a shape of the face, a moved curve never is:
+                // no curve is both.
+                if (existing.Add(target.path + "|" + target.propertyName)) { targets.Add(target); curves.Add(AnimationUtility.GetEditorCurve(clip, binding)); }
+            }
+            // All of a clip's curves at once: set one by one, each rebuilds the clip.
+            AnimationUtility.SetEditorCurves(clip, moves.Select(m => m.binding).ToArray(), new AnimationCurve[moves.Count]);
+            if (targets.Count > 0) AnimationUtility.SetEditorCurves(clip, targets.ToArray(), curves.ToArray());
+            return moves.Count;
+        }
+
+        /// <summary>
+        /// Before VRCFury, on the build copy: the template's Full Controllers play copies of its controllers (in memory), their
+        /// curves renamed to the face's own shapes and its FX tuned (<see cref="Tune"/>, <see cref="Pace"/>). VRCFury's
+        /// Blendshape Optimizer, part of VRCFury's build, keeps only the shapes something animates: renamed or weighed after
+        /// it, the template's curves would point at shapes it had already removed. Only the template is changed here; what
+        /// reaches the avatar's own layers (<see cref="Gate"/>) waits for VRCFury's merge.
+        /// </summary>
+        internal static (int renamed, Tuning tuning, string paced) PrepareTemplate(GameObject template, string facePath, Mesh face, bool expressive, FaceTrackingSmoothing smoothing)
+        {
+            int renamed = 0;
+            Tuning tuning = null;
+            string paced = "";
+            foreach (var (component, _, kind) in VrcFury.Features(template))
+            {
+                if (kind != "FullController") continue;
+                var serialized = new SerializedObject(component);
+                // The template's curves still name the template's face: VRCFury points them at the face afterwards.
+                string templatePath = facePath;
+                var rules = serialized.FindProperty("content.rewriteBindings");
+                if (rules != null && rules.isArray)
+                    for (int i = 0; i < rules.arraySize; i++)
+                    {
+                        var rule = rules.GetArrayElementAtIndex(i);
+                        if (rule.FindPropertyRelative("to")?.stringValue == facePath && rule.FindPropertyRelative("delete")?.boolValue != true)
+                            templatePath = rule.FindPropertyRelative("from").stringValue;
+                    }
+                var plan = new Plan { FacePath = templatePath, Face = face };
+                var controllers = serialized.FindProperty("content.controllers");
+                if (controllers == null || !controllers.isArray) continue;
+                bool changed = false;
+                for (int i = 0; i < controllers.arraySize; i++)
+                {
+                    var entry = controllers.GetArrayElementAtIndex(i);
+                    var wrapper = entry.FindPropertyRelative("controller");
+                    if (!(wrapper?.FindPropertyRelative("objRef")?.objectReferenceValue is AnimatorController source)) continue;
+                    bool isFx = entry.FindPropertyRelative("type")?.intValue == (int)VRCAvatarDescriptor.AnimLayerType.FX;
+                    int moved = 0;
+                    var copy = AnimatorControllerCopy.Of(source, clip =>
+                    {
+                        var own = Object.Instantiate(clip);
+                        own.name = clip.name;
+                        var moves = Moves(own, path => path == templatePath, plan);
+                        if (moves.Count > 0) moved += Move(own, moves);
+                        return own;
+                    });
+                    if (!isFx && moved == 0) { copy.Destroy(); continue; }
+                    renamed += moved;
+                    if (isFx)
+                    {
+                        var layers = new FxLayers(copy.Controller);
+                        using (ControllerEdits.Batch(new[] { copy.Controller }))
+                        {
+                            tuning = Tune(layers, plan, expressive, MouthSlowdown(smoothing));
+                            paced = Pace(layers, smoothing);
+                            layers.WriteParameters();
+                        }
+                    }
+                    wrapper.FindPropertyRelative("objRef").objectReferenceValue = copy.Controller;
+                    changed = true;
+                }
+                if (changed) serialized.ApplyModifiedPropertiesWithoutUndo();
+            }
+            return (renamed, tuning, paced);
         }
 
         /// <summary>

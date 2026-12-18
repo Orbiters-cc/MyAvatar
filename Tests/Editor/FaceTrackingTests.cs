@@ -234,6 +234,94 @@ namespace Orbiters.MyAvatar.Editor.Tests
             Assert.AreEqual("Face", FaceTrackingSetup.BodyTarget(template));
         }
 
+        // VRCFury's Blendshape Optimizer runs inside VRCFury's build and removes the shapes nothing animates: the template's
+        // curves must already name the face's own shapes when it runs, or the shapes they drive are gone at upload.
+        [Test]
+        public void TheFacesOwnShapesSurviveVrcFurysBlendshapeOptimizer()
+        {
+            if (!VrcFury.Installed || VrcFury.Find("VF.Model.Feature.BlendshapeOptimizer") == null) Assert.Ignore("VRCFury is not installed.");
+            if (!AssetDatabase.IsValidFolder(FaceTrackingDetection.PackageFolder)) Assert.Ignore("Adjerry91's templates are not installed.");
+            // In a preview scene of its own: nothing touches the open scenes.
+            var scene = UnityEditor.SceneManagement.EditorSceneManager.NewPreviewScene();
+            var avatar = new GameObject("Avatar"); owned.Add(avatar);
+            UnityEngine.SceneManagement.SceneManager.MoveGameObjectToScene(avatar, scene);
+            var descriptor = avatar.AddComponent<VRCAvatarDescriptor>();
+            descriptor.customizeAnimationLayers = true;
+            descriptor.baseAnimationLayers = new[] { VRCAvatarDescriptor.AnimLayerType.Base, VRCAvatarDescriptor.AnimLayerType.Additive, VRCAvatarDescriptor.AnimLayerType.Gesture,
+                    VRCAvatarDescriptor.AnimLayerType.Action, VRCAvatarDescriptor.AnimLayerType.FX }
+                .Select(t => new VRCAvatarDescriptor.CustomAnimLayer { type = t, isDefault = true }).ToArray();
+            descriptor.specialAnimationLayers = new[] { VRCAvatarDescriptor.AnimLayerType.Sitting, VRCAvatarDescriptor.AnimLayerType.TPose, VRCAvatarDescriptor.AnimLayerType.IKPose }
+                .Select(t => new VRCAvatarDescriptor.CustomAnimLayer { type = t, isDefault = true }).ToArray();
+            var face = new GameObject("Body").AddComponent<SkinnedMeshRenderer>();
+            face.transform.SetParent(avatar.transform, false);
+            // A shape nothing animates, the optimizer's to remove.
+            face.sharedMesh = Mesh(Rexouium.Concat(new[] { "Unused", "MouthNarrow", "BrowUp", "LookUp_L", "LookUp_R", "LookDown_L", "LookDown_R" }));
+            var optimizer = avatar.AddComponent(VrcFury.Component);
+            VrcFury.Component.GetField("content").SetValue(optimizer, System.Activator.CreateInstance(VrcFury.Find("VF.Model.Feature.BlendshapeOptimizer"), true));
+            var report = FaceTrackingDetection.Inspect(avatar.transform);
+            Assume.That(report.Standard, Is.SameAs(FaceTrackingStandard.SRanipal), "Rexouium's names fit SRanipal");
+            Assert.IsNull(FaceTrackingSetup.Apply(avatar.transform, report));
+            var marker = avatar.GetComponentInChildren<MyAvatarFaceTracking>();
+            var templateControllers = VrcFury.Features(marker.gameObject).Where(f => f.kind == "FullController")
+                .SelectMany(f => ((System.Collections.IEnumerable)VrcFury.Field(f.feature, "controllers")).Cast<object>())
+                .Select(e => VrcFury.ObjectReference(e.GetType().GetField("controller").GetValue(e))).ToList();
+
+            var copy = Object.Instantiate(avatar);
+            try
+            {
+                UnityEngine.SceneManagement.SceneManager.MoveGameObjectToScene(copy, scene);
+                // The template's debug display links to a head bone this avatar has not got.
+                foreach (Transform child in copy.GetComponentInChildren<MyAvatarFaceTracking>().transform.Cast<Transform>().ToList()) Object.DestroyImmediate(child.gameObject);
+                Assert.True(new FaceTrackingBuild.Capture().OnPreprocessAvatar(copy));
+                VrcFury.RunMain(copy);
+                Assert.True(new FaceTrackingBuild.Apply().OnPreprocessAvatar(copy));
+
+                var built = copy.transform.Find("Body").GetComponent<SkinnedMeshRenderer>().sharedMesh;
+                var kept = new HashSet<string>(Enumerable.Range(0, built.blendShapeCount).Select(built.GetBlendShapeName));
+                Assert.False(kept.Contains("Unused"), "the optimizer ran");
+                var fx = (AnimatorController)copy.GetComponent<VRCAvatarDescriptor>().baseAnimationLayers.First(l => l.type == VRCAvatarDescriptor.AnimLayerType.FX).animatorController;
+                var animated = new HashSet<string>(fx.animationClips.SelectMany(AnimationUtility.GetCurveBindings)
+                    .Where(b => b.path == "Body" && b.propertyName.StartsWith("blendShape.")).Select(b => b.propertyName.Substring(11)));
+                foreach (var shape in new[] { "LipTrack_JawOpen", "Eye_LookUp_L", "Eye_Squeeze_R", "LipTrack_LipSmileLeft", "LipTrack_TongueExtend", "LookUp_L", "MouthNarrow" })
+                {
+                    Assert.True(animated.Contains(shape), shape + " is animated by the built face tracking");
+                    Assert.True(kept.Contains(shape), shape + " is still on the built face");
+                }
+                CollectionAssert.IsEmpty(animated.Where(a => !kept.Contains(a) && Rexouium.Contains(a)), "no face tracking curve points at a removed shape");
+
+                // Test live builds the template's FX the same way without VRCFury: every face shape it moves is one the
+                // upload keeps, so it never shows a face the upload would not move.
+                var faceShapes = new HashSet<string>(Enumerable.Range(0, face.sharedMesh.blendShapeCount).Select(face.sharedMesh.GetBlendShapeName));
+                int testMoved = 0;
+                // A template's controller alone names parameters its other controllers bring (Unity says so as it reads it).
+                UnityEngine.TestTools.LogAssert.ignoreFailingMessages = true;
+                foreach (var source in templateControllers.OfType<AnimatorController>())
+                {
+                    var test = Orbiters.Toolkit.Editor.Animations.AnimatorControllerCopy.Of(source, Object.Instantiate);
+                    try
+                    {
+                        FaceTrackingBuild.Build(test.Controller, report.Standard, "Body", face.sharedMesh, avatar.transform, marker.expressiveMouth, marker.smoothing);
+                        var moved = test.Controller.animationClips.SelectMany(AnimationUtility.GetCurveBindings)
+                            .Where(b => b.propertyName.StartsWith("blendShape.")).Select(b => b.propertyName.Substring(11)).Where(faceShapes.Contains).Distinct().ToList();
+                        testMoved += moved.Count;
+                        CollectionAssert.IsEmpty(moved.Where(m => !kept.Contains(m)), "Test live moves only shapes the upload keeps (" + source.name + ")");
+                    }
+                    finally { test.Destroy(); }
+                }
+                Assert.Greater(testMoved, 20, "Test live moves the face");
+            }
+            finally
+            {
+                Object.DestroyImmediate(copy);
+                EditorUtility.ClearProgressBar();
+            }
+            CollectionAssert.AreEqual(templateControllers, VrcFury.Features(marker.gameObject).Where(f => f.kind == "FullController")
+                .SelectMany(f => ((System.Collections.IEnumerable)VrcFury.Field(f.feature, "controllers")).Cast<object>())
+                .Select(e => VrcFury.ObjectReference(e.GetType().GetField("controller").GetValue(e))).ToList(), "the avatar's own template is left as it was");
+            Object.DestroyImmediate(avatar);
+            UnityEditor.SceneManagement.EditorSceneManager.ClosePreviewScene(scene);
+        }
+
         private static System.Collections.IList Rules(Component vrcFury) => (System.Collections.IList)VrcFury.Field(VrcFury.Content(vrcFury), "rewriteBindings");
 
         // An eye prop shown while the eyes are not tracked moves no face shape: its Bool conditions still read the Float.

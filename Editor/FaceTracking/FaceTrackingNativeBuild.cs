@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
 using Orbiters.Toolkit.Editor.Animations;
+using Orbiters.Toolkit.Editor.VRChat.BlendShapes;
 using Orbiters.Toolkit.Editor.VRChat.Build;
 using UnityEditor;
 using UnityEditor.Animations;
@@ -11,6 +12,7 @@ using VRC.SDK3.Avatars.Components;
 using VRC.SDKBase;
 using VRC.SDKBase.Editor.BuildPipeline;
 using Object = UnityEngine.Object;
+using Orbiters.Toolkit.Editor.VRChat;
 
 namespace Orbiters.MyAvatar.Editor.FaceTracking
 {
@@ -109,7 +111,7 @@ namespace Orbiters.MyAvatar.Editor.FaceTracking
                 Tuned.Remove(avatar);
 #endif
                 var markers = avatar.GetComponentsInChildren<MyAvatarFaceTracking>(true)
-                    .Where(m => !FaceTrackingNative.IsEditorOnly(m.transform, avatar.transform)).ToList();
+                    .Where(m => !AvatarScope.LeftOut(m.transform, avatar.transform)).ToList();
                 var marker = markers.FirstOrDefault(m => m.mode == FaceTrackingMode.Native);
                 if (marker == null) return true;
                 string problem = FaceTrackingNative.SdkRequirementMessage() ?? FaceTrackingNative.TemplateProblem();
@@ -570,7 +572,7 @@ namespace Orbiters.MyAvatar.Editor.FaceTracking
         {
             if (descriptor == null || root == null) return new NativeTuningResult();
             settings ??= marker != null ? FaceTrackingNative.ReadSettings(marker.gameObject) : new NativeFaceTrackingSettings();
-            var fallbackFace = FaceTrackingSetup.CurrentFace(marker, root) ?? FaceTrackingDetection.Face(root);
+            var fallbackFace = FaceTrackingSetup.CurrentFace(marker, root) ?? Orbiters.Toolkit.Editor.VRChat.FaceTrackingFit.Face(root);
             var meshes = marker != null
                 ? FaceTrackingNative.ResolvedMeshes(marker.gameObject, root, fallbackFace)
                 : (fallbackFace != null ? new List<SkinnedMeshRenderer> { fallbackFace } : new List<SkinnedMeshRenderer>());
@@ -643,7 +645,7 @@ namespace Orbiters.MyAvatar.Editor.FaceTracking
                 {
                     for (int v = 0; v < FaceTrackingNativeKeys.VisemeNames.Length; v++)
                     {
-                        string shape = FaceTrackingNativeKeys.FindViseme(blendshapes, v);
+                        string shape = VisemeShapes.Find(blendshapes, v);
                         if (!string.IsNullOrEmpty(shape)) { baseSet.visemeBlendshapeNames[v] = shape; mappedVisemes++; }
                     }
                 }

@@ -16,7 +16,7 @@ namespace Orbiters.MyAvatar.Editor
     /// runs in the background as from its line in My Avatar's list.
     /// </summary>
     [InitializeOnLoad]
-    internal sealed class MyAvatarObjectTool : IAvatarObjectTool, IAvatarObjectUpdates
+    internal sealed class MyAvatarObjectTool : IAvatarObjectTool, IAvatarObjectUpdates, IAvatarFaceTrackingTool
     {
         // Seconds after which the avatar opens in an Inspector of its own (the selection showed it in none), and after which
         // what waits for an Inspector is given up: a drop never runs long after it was made.
@@ -43,6 +43,7 @@ namespace Orbiters.MyAvatar.Editor
             var tool = new MyAvatarObjectTool();
             AvatarObjectTools.Register(tool);
             AvatarObjectTools.RegisterUpdates(tool);
+            AvatarFaceTracking.Register(tool);
             AccessoryService.Changed += _ => AvatarObjectTools.NotifyChanged();
             Gallery.GalleryUpdates.Read += AvatarObjectTools.NotifyChanged;
             Gallery.GalleryJournal.Changed += job =>
@@ -120,6 +121,40 @@ namespace Orbiters.MyAvatar.Editor
             if (!avatar || paths == null || paths.Length == 0) return;
             Ask(avatar, "A drop", "drop it again", editor => editor.DropFromElsewhere(paths));
         }
+
+        // MCB found face tracking made for the body before a version swap: My Avatar's face tracking card, where it is
+        // replaced. An avatar without My Avatar gets it (one Undo step), as Add Component would.
+        public void ShowReplace(GameObject avatarRoot)
+        {
+            if (avatarRoot == null || EditorUtility.IsPersistent(avatarRoot) || EditorApplication.isPlayingOrWillChangePlaymode) return;
+            var avatar = AvatarOn(avatarRoot);
+            if (!avatar) avatar = Undo.AddComponent<MyAvatar>(avatarRoot);
+            Ask(avatar, "Face tracking", "open its face tracking card", editor => editor.RevealFaceTracking());
+        }
+
+        // MCB's one click: replaced at once when nothing needs the person's say, else the card that asks.
+        public AvatarFaceTrackingReplace Replace(GameObject avatarRoot)
+        {
+            var result = new AvatarFaceTrackingReplace();
+            if (avatarRoot == null || EditorUtility.IsPersistent(avatarRoot) || EditorApplication.isPlayingOrWillChangePlaymode)
+            {
+                result.Why = "Leave Play Mode first.";
+                return result;
+            }
+            result.Why = FaceTracking.FaceTrackingReplace.ReplaceWithoutAsking(avatarRoot.transform, out var old);
+            if (result.Why == null)
+            {
+                result.Replaced = true;
+                result.LeftOut.AddRange(old);
+                Debug.Log("[My Avatar] Face tracking on " + avatarRoot.name + " replaced: native face tracking for this body, " + FaceTracking.FaceTrackingReplace.Named(old) + " left out of uploads.");
+            }
+            else ShowReplace(avatarRoot);
+            return result;
+        }
+
+        // My Avatar's own legacy template: its shape names are matched to the face at upload, whatever the body.
+        public bool MatchesAtUpload(GameObject setup, Transform avatarRoot) =>
+            Orbiters.Toolkit.Editor.VRChat.AvatarScope.Uploaded<MyAvatarFaceTracking>(avatarRoot).Any(m => setup.transform.IsChildOf(m.transform));
 
         public bool AsksForRefit(GameObject item)
         {

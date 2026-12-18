@@ -424,7 +424,7 @@ namespace Orbiters.MyAvatar.Editor
         private static HashSet<Texture> BodyTextures(MyAvatar avatar, List<TextureSlot> slots)
         {
             var root = AvatarRoot(avatar).transform;
-            var meshes = new HashSet<Renderer>(new Renderer[] { Orbiters.Toolkit.Editor.VRChat.Attachments.AttachmentPlanner.Body(root), FaceTracking.FaceTrackingDetection.Face(root) }.Where(r => r));
+            var meshes = new HashSet<Renderer>(new Renderer[] { Orbiters.Toolkit.Editor.VRChat.Attachments.AttachmentPlanner.Body(root), Orbiters.Toolkit.Editor.VRChat.FaceTrackingFit.Face(root) }.Where(r => r));
             return new HashSet<Texture>(slots.Where(s => s.existing && s.parts.Any(p => meshes.Contains(p.renderer))).Select(s => s.existing));
         }
 

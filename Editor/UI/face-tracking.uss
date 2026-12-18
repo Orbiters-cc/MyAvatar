@@ -185,6 +185,7 @@
 .ft-legacy-alt__row { flex-direction: row; flex-wrap: wrap; align-items: center; }
 .mcb-button.ft-secondary { height: 24px; min-height: 24px; margin: 0 8px 0 0; padding: 0 10px; border-radius: 12px; background-color: rgba(255, 255, 255, 0.05); color: #b8b8b8; font-size: 10px; -unity-font-style: normal; }
 .mcb-button.ft-secondary:hover { background-color: rgba(255, 255, 255, 0.11); color: #ffffff; }
+.ft-legacy-alt__fit { flex-grow: 1; flex-shrink: 1; margin: 6px 0 0 0; padding: 0; font-size: 10px; color: #9a9a9a; white-space: normal; }
 .ft-legacy-alt__warn { flex-grow: 1; flex-shrink: 1; margin: 4px 0 0 0; padding: 0; font-size: 10px; color: #ffb020; white-space: normal; }
 
 .ft-banner { margin-top: 10px; padding: 9px 11px; border-radius: 12px; background-color: rgba(255, 176, 32, 0.10); border-width: 1px; border-color: rgba(255, 176, 32, 0.25); }
@@ -192,12 +193,19 @@
 /* The tool set up twice on the avatar (My Avatar's and another): the same banner, warmer and bolder. */
 .ft-banner--strong { background-color: rgba(255, 120, 64, 0.14); border-color: rgba(255, 120, 64, 0.45); }
 .ft-banner--strong .ft-banner__text { color: #ffb38f; -unity-font-style: bold; }
+/* Done: what just went on, and what to do next (under the hero's buttons, until OK). */
+.ft-banner--done { background-color: rgba(0, 218, 109, 0.08); border-color: rgba(0, 218, 109, 0.28); }
+.ft-banner--done .ft-banner__text { color: #b9f5d3; }
+.ft-banner__actions { flex-direction: row; flex-wrap: wrap; align-items: center; margin-top: 8px; }
+.ft-banner__actions .mcb-button { margin: 0 6px 0 0; }
 
 .ft-migrate { margin-bottom: 10px; padding: 14px; border-radius: 16px; background-color: #23252b; border-width: 1px; border-color: rgba(255, 176, 32, 0.28); }
 .ft-migrate__title { margin: 0; padding: 0; font-size: 13px; color: #ffffff; -unity-font-style: bold; }
 .ft-migrate__summary { margin: 5px 0 0 0; padding: 0; font-size: 11px; color: #cfcfcf; white-space: normal; }
 .ft-migrate__list { margin: 8px 0 0 0; padding: 8px 10px; border-radius: 10px; background-color: #1b1d22; }
 .ft-migrate__item { margin: 2px 0; padding: 0; font-size: 11px; color: #d6d6d6; white-space: normal; }
+.ft-migrate__pick { margin: 1px 0; }
+.ft-migrate__pick Label { font-size: 11px; color: #d6d6d6; white-space: normal; flex-shrink: 1; }
 .ft-migrate__actions { flex-direction: row; flex-wrap: wrap; align-items: center; margin-top: 12px; }
 
 .ft-slider-row { flex-direction: row; align-items: center; margin-top: 6px; padding: 6px 10px; border-radius: 12px; background-color: #2a2a2a; }
@@ -221,3 +229,6 @@
 .ft-perf__rank.warn { background-color: rgba(255, 176, 32, 0.16); color: #ffb020; }
 .ft-perf__rank.bad { background-color: rgba(255, 107, 94, 0.18); color: #ff8c82; }
 .ft-perf__detail { margin: 4px 0 0 0; padding: 0; font-size: 10px; color: #8f8f8f; white-space: normal; }
+
+/* Asked for from another tool (MCB's face tracking warning): the card glows a moment where the person looks. */
+.ft-reveal .ft-hero { border-color: rgba(0, 217, 110, 0.75); transition-property: border-color; transition-duration: 0.4s; }

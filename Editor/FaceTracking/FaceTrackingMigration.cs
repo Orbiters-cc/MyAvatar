@@ -5,6 +5,7 @@ using System.Linq;
 using System.Text.RegularExpressions;
 using Orbiters.MyAvatar.Editor.Expressions;
 using Orbiters.Toolkit.Editor.Storage;
+using Orbiters.Toolkit.Editor.VRChat;
 using Orbiters.Toolkit.Editor.VRChat.Parameters;
 using Orbiters.Toolkit.Storage;
 using UnityEditor;
@@ -25,8 +26,9 @@ namespace Orbiters.MyAvatar.Editor.FaceTracking
     /// </summary>
     internal static class FaceTrackingMigration
     {
+        // Besides the tracked values: OSCmooth's own parameters and the switches saying whether tracking is on.
         private static readonly Regex LegacyParamRegex = new Regex(
-            @"^(?:FT/)?v2/|^OSCm/(?:Smooth/)?FT/v2/|^Smoothing/Local$|^(Eye|Lip|Expression)TrackingActive$|^FacialExpressionsDisabled$|^EyeDilationEnable$",
+            @"^Smoothing/Local$|^(Eye|Lip|Expression)TrackingActive$|^FacialExpressionsDisabled$|^EyeDilationEnable$",
             RegexOptions.CultureInvariant);
 
         internal sealed class ObjectRemoval
@@ -85,19 +87,83 @@ namespace Orbiters.MyAvatar.Editor.FaceTracking
                 foreach (var obj in Objects)
                 {
                     string action = obj.DisableInsteadOfDestroy ? "Disable (EditorOnly)" : "Remove";
-                    string bits = obj.FreedSyncedBits > 0 ? $" (frees {obj.FreedSyncedBits} synced bits)" : "";
+                    string bits = obj.FreedSyncedBits > 0 ? " (frees " + SyncedBits(obj.FreedSyncedBits) + ")" : "";
                     lines.Add($"{action}: {obj.Description} (“{obj.Path}”){bits}");
                 }
-                lines.AddRange(Parameters.Select(p => $"Remove expression parameter '{p.Name}' ({p.Bits} synced bits)"));
-                lines.AddRange(Layers.Select(l => l.WholeController ? $"Clear {l.Slot} controller '{l.Controller.name}'"
-                    : $"Remove layer '{l.LayerName}' from {l.Slot} controller '{l.Controller.name}'"));
-                lines.AddRange(Menus.Select(m => $"Remove menu item '{m.DisplayPath}'"));
+                lines.AddRange(Parameters.Select(p => $"Remove expression parameter “{p.Name}” ({SyncedBits(p.Bits)})"));
+                lines.AddRange(Layers.Select(l => l.WholeController ? $"Clear {l.Slot} controller “{l.Controller.name}”"
+                    : $"Remove layer “{l.LayerName}” from {l.Slot} controller “{l.Controller.name}”"));
+                lines.AddRange(Menus.Select(m => $"Remove menu item “{m.DisplayPath}”"));
                 return lines;
             }
         }
 
+        /// <summary>"1 synced bit", "8 synced bits".</summary>
+        internal static string SyncedBits(int bits) => bits + (bits == 1 ? " synced bit" : " synced bits");
+
+        // ---- A switch confirmed before Pawlygon was downloaded --------------------------------------------------------
+
+        private const string ConfirmedKey = "Orbiters.MyAvatar.FaceTracking.ConfirmedSwitch.";
+
+        /// <summary>
+        /// The person confirmed the switch to VRChat face tracking with what <paramref name="plan"/> takes out, and Pawlygon is
+        /// downloading: once it is imported, the same switch finishes by itself (<see cref="TakeConfirmed"/>,
+        /// FaceTrackingSetup.FinishNative), never asking twice. Kept across the script reload, by what each item is.
+        /// </summary>
+        internal static void Confirm(Transform root, MigrationPlan plan)
+        {
+            if (root == null || plan == null) return;
+            SessionState.SetString(ConfirmedKey + root.gameObject.GetInstanceID(), string.Join("\n", Keys(plan)));
+        }
+
+        /// <summary>The switch confirmed for <paramref name="root"/> was turned down or failed before its download.</summary>
+        internal static void Forget(Transform root)
+        {
+            if (root != null) SessionState.EraseString(ConfirmedKey + root.gameObject.GetInstanceID());
+        }
+
+        /// <summary>
+        /// The switch confirmed for <paramref name="root"/> (<see cref="Confirm"/>), taken: the same items as the avatar has them
+        /// now. <paramref name="confirmed"/> false when none was confirmed; null when the avatar no longer has exactly them.
+        /// </summary>
+        internal static MigrationPlan TakeConfirmed(Transform root, out bool confirmed)
+        {
+            confirmed = false;
+            if (root == null) return null;
+            string key = ConfirmedKey + root.gameObject.GetInstanceID();
+            string saved = SessionState.GetString(key, "");
+            SessionState.EraseString(key);
+            if (saved.Length == 0) return null;
+            confirmed = true;
+            var wanted = new HashSet<string>(saved.Split('\n'), StringComparer.Ordinal);
+            var current = Inspect(root, includeCustom: true);
+            var plan = new MigrationPlan();
+            plan.Blockers.AddRange(current.Blockers);
+            plan.Objects.AddRange(current.Objects);
+            plan.Parameters.AddRange(current.Parameters.Where(p => wanted.Contains(Key(p))));
+            plan.Layers.AddRange(current.Layers.Where(l => wanted.Contains(Key(l))));
+            plan.Menus.AddRange(current.Menus.Where(m => wanted.Contains(Key(m))));
+            return wanted.SetEquals(Keys(plan)) ? plan : null;
+        }
+
+        private static IEnumerable<string> Keys(MigrationPlan plan) =>
+            plan.Objects.Select(o => "o:" + (o.Target != null ? o.Target.GetInstanceID() : 0)).Concat(plan.Parameters.Select(Key)).Concat(plan.Layers.Select(Key)).Concat(plan.Menus.Select(Key));
+        private static string Key(ParameterRemoval p) => "p:" + (p.Source != null ? p.Source.GetInstanceID() : 0) + "/" + p.Name;
+        private static string Key(LayerRemoval l) => "l:" + l.Slot + "/" + (l.Controller != null ? l.Controller.GetInstanceID() : 0) + "/" + l.Index + "/" + l.LayerName;
+        private static string Key(MenuRemoval m) => "m:" + (m.Parent != null ? m.Parent.GetInstanceID() : 0) + "/" + m.DisplayPath;
+
+        /// <summary>
+        /// A parameter of OSC face tracking: a tracked value VRCFaceTracking sends (Unified Expressions or SRanipal's names,
+        /// <see cref="FaceTrackingSetups.Value"/>, the same list that says what a setup is), a switch saying whether tracking
+        /// is on, or OSCmooth's own.
+        /// </summary>
         internal static bool IsLegacyParameterName(string name) =>
-            !string.IsNullOrEmpty(name) && LegacyParamRegex.IsMatch(name);
+            !string.IsNullOrEmpty(name) && (FaceTrackingSetups.Value(name) != null || IsOscmooth(name) || LegacyParamRegex.IsMatch(name));
+
+        /// <summary>One of OSCmooth's own parameters ("OSCm_Local", "OSCm/Proxy/…", "JawXOSCm_Smoother"): only there to smooth tracking.</summary>
+        internal static bool IsOscmooth(string name) => !string.IsNullOrEmpty(name) && Oscmooth.IsMatch(name);
+
+        private static readonly Regex Oscmooth = new Regex(@"^OSCm|OSCm_[A-Za-z]+$", RegexOptions.CultureInvariant);
 
         internal static bool IsLegacyAssetPath(string path) => !string.IsNullOrEmpty(path) && (
             path.StartsWith(FaceTrackingDetection.PackageFolder + "/", StringComparison.Ordinal) ||
@@ -108,19 +174,23 @@ namespace Orbiters.MyAvatar.Editor.FaceTracking
                 path == FaceTrackingDetection.PackageFolder + "/Prefabs/" + s.Prefab.Replace("VF_", "MA_") + ".prefab") ||
             (path != null && path.StartsWith(FaceTrackingNative.PawlygonPackageFolder + "/Deprecated/Prefabs/!Pawlygon - ", StringComparison.Ordinal));
 
-        /// <summary>Inspects <paramref name="root"/> and builds a complete plan of every legacy OSC FT item to remove.</summary>
-        internal static MigrationPlan Inspect(Transform root, bool includeCustom = false)
+        /// <summary>
+        /// Inspects <paramref name="root"/> and builds a complete plan of every legacy OSC FT item to remove. Objects under
+        /// <paramref name="leaving"/> count as left out of uploads already (what a replace leaves out before taking the rest apart).
+        /// </summary>
+        internal static MigrationPlan Inspect(Transform root, bool includeCustom = false, IReadOnlyList<GameObject> leaving = null)
         {
             var plan = new MigrationPlan();
             if (root == null) return plan;
+            bool Out(Transform t) => AvatarScope.LeftOut(t, root) || leaving != null && leaving.Any(o => o != null && t.IsChildOf(o.transform));
 
             var claimedObjects = new HashSet<GameObject>();
 
             // 1. My Avatar's own legacy marker object.
-            foreach (var marker in root.GetComponentsInChildren<MyAvatarFaceTracking>(true))
+            foreach (var marker in AvatarScope.Components<MyAvatarFaceTracking>(root))
             {
                 if (marker == null || marker.mode != FaceTrackingMode.Legacy) continue;
-                if (FaceTrackingNative.IsEditorOnly(marker.transform, root)) continue;
+                if (Out(marker.transform)) continue;
                 if (!claimedObjects.Add(marker.gameObject)) continue;
                 if (!SafeTemplateObject(marker.gameObject, root, marker))
                 {
@@ -140,9 +210,9 @@ namespace Orbiters.MyAvatar.Editor.FaceTracking
             }
 
             // Recognized templates from the installed packages.
-            foreach (var transform in root.GetComponentsInChildren<Transform>(true))
+            foreach (var transform in AvatarScope.Components<Transform>(root))
             {
-                if (transform == root || FaceTrackingNative.IsEditorOnly(transform, root)) continue;
+                if (transform == root || Out(transform)) continue;
                 if (claimedObjects.Any(o => transform.IsChildOf(o.transform))) continue;
                 if (PrefabUtility.GetNearestPrefabInstanceRoot(transform.gameObject) != transform.gameObject) continue;
                 string prefabPath = PrefabUtility.GetPrefabAssetPathOfNearestInstanceRoot(transform.gameObject);
@@ -166,9 +236,9 @@ namespace Orbiters.MyAvatar.Editor.FaceTracking
             }
 
             // Standalone merge components can also contain creator features. Leave those for manual review.
-            foreach (var c in root.GetComponentsInChildren<MonoBehaviour>(true))
+            foreach (var c in AvatarScope.Components<MonoBehaviour>(root))
             {
-                if (c == null || FaceTrackingNative.IsEditorOnly(c.transform, root)) continue;
+                if (c == null || Out(c.transform)) continue;
                 if (FaceTrackingNative.IsPawlygonComponent(c) || c is VRCAvatarDescriptor) continue;
                 if (claimedObjects.Any(o => c.transform.IsChildOf(o.transform))) continue;
                 string ns = c.GetType().Namespace ?? "";
@@ -266,50 +336,42 @@ namespace Orbiters.MyAvatar.Editor.FaceTracking
             return false;
         }
 
+        // A layer of face tracking: it moves the face's shapes or the eyes with tracked values (the names that say what a
+        // setup is); one reading them only to step aside, or a reaction moving nothing with them, stays.
+        // OSCmooth's plumbing (its smoothing, its binary decoding) goes with it: a layer reading tracked values that moves
+        // face tracking's own parameters and nothing else (or nothing at all: its generated clips gone).
         private static bool IsLegacyTrackingLayer(AnimatorControllerLayer layer)
         {
-            var machine = layer.stateMachine;
-            if (machine == null) return false;
-            foreach (var t in AllTransitions(machine))
-                if (t.conditions != null && t.conditions.Any(c => IsLegacyLayerParameter(c.parameter))) return true;
-            foreach (var s in AllStates(machine))
-                if (MotionReadsLegacy(s.motion)) return true;
-            return false;
+            if (layer.stateMachine == null) return false;
+            var drives = FaceTrackingFit.Drives(new[] { layer.stateMachine });
+            return drives.Eyes || drives.Shapes.Count > 0 || MovesOnlyTrackingParameters(layer.stateMachine);
         }
 
-        private static bool IsLegacyLayerParameter(string p) =>
-            !string.IsNullOrEmpty(p) && (p.Contains("v2/") || p.StartsWith("OSCm/", StringComparison.Ordinal) || p.StartsWith("FT/", StringComparison.Ordinal));
-
-        private static bool MotionReadsLegacy(Motion m)
+        private static bool MovesOnlyTrackingParameters(AnimatorStateMachine root)
         {
-            if (!(m is BlendTree tree)) return false;
-            if (IsLegacyLayerParameter(tree.blendParameter) || IsLegacyLayerParameter(tree.blendParameterY)) return true;
-            foreach (var c in tree.children)
-                if (IsLegacyLayerParameter(c.directBlendParameter) || MotionReadsLegacy(c.motion)) return true;
-            return false;
-        }
-
-        private static IEnumerable<AnimatorState> AllStates(AnimatorStateMachine machine)
-        {
-            foreach (var s in machine.states) if (s.state != null) yield return s.state;
-            foreach (var sub in machine.stateMachines)
-                if (sub.stateMachine != null)
-                    foreach (var s in AllStates(sub.stateMachine)) yield return s;
-        }
-
-        private static IEnumerable<AnimatorTransitionBase> AllTransitions(AnimatorStateMachine machine)
-        {
-            foreach (var t in machine.anyStateTransitions) yield return t;
-            foreach (var t in machine.entryTransitions) yield return t;
-            foreach (var s in machine.states)
-                if (s.state != null)
-                    foreach (var t in s.state.transitions) yield return t;
-            foreach (var sub in machine.stateMachines)
-                if (sub.stateMachine != null)
+            bool moves = false;
+            var seen = new HashSet<Object>();
+            bool Motion(Motion motion)
+            {
+                if (motion == null || !seen.Add(motion)) return true;
+                if (motion is BlendTree tree) return tree.children.All(c => Motion(c.motion));
+                if (!(motion is AnimationClip clip)) return false;
+                foreach (var binding in AnimationUtility.GetCurveBindings(clip).Concat(AnimationUtility.GetObjectReferenceCurveBindings(clip)))
                 {
-                    foreach (var t in machine.GetStateMachineTransitions(sub.stateMachine)) yield return t;
-                    foreach (var t in AllTransitions(sub.stateMachine)) yield return t;
+                    if (binding.type != typeof(Animator) || binding.path.Length != 0 || !IsLegacyParameterName(binding.propertyName)) return false;
+                    moves = true;
                 }
+                return true;
+            }
+            bool Machine(AnimatorStateMachine machine)
+            {
+                if (machine == null || !seen.Add(machine)) return true;
+                if (machine.behaviours.Length > 0) return false;
+                foreach (var child in machine.states)
+                    if (child.state != null && (child.state.behaviours.Length > 0 || !Motion(child.state.motion))) return false;
+                return machine.stateMachines.All(child => Machine(child.stateMachine));
+            }
+            return Machine(root) && (moves || FaceTrackingSetups.Reads(root).Count > 0);
         }
 
         private static bool ReferencesLegacyFaceTracking(MonoBehaviour component)
@@ -351,11 +413,15 @@ namespace Orbiters.MyAvatar.Editor.FaceTracking
                 var modifications = PrefabUtility.GetPropertyModifications(target);
                 if (modifications != null && modifications.Any(m => m.target is MonoBehaviour script &&
                     !(script is MyAvatarFaceTracking) && IsLegacyAssetPath(AssetDatabase.GetAssetPath(script)) &&
-                    !m.propertyPath.Contains("rewriteBindings") && !m.propertyPath.Contains("bindingRewrites"))) return false;
+                    !m.propertyPath.Contains("rewriteBindings") && !m.propertyPath.Contains("bindingRewrites") && !SdkBookkeeping(m.propertyPath))) return false;
             }
             return target.GetComponentsInChildren<Component>(true).All(c => c != null &&
                 (c == marker || PrefabUtility.GetCorrespondingObjectFromSourceAtPath(c, path) != null));
         }
+
+        // What VRChat's SDK writes on its own components in the scene (a constraint's execution order): not the person's edit.
+        private static bool SdkBookkeeping(string propertyPath) =>
+            propertyPath == "cachedExecutionGroupIndex" || propertyPath == "latestValidExecutionGroupIndex";
 
         internal static bool CanDestroyObject(GameObject go, Transform avatarRoot)
         {
@@ -370,9 +436,10 @@ namespace Orbiters.MyAvatar.Editor.FaceTracking
 
         /// <summary>
         /// Executes <paramref name="plan"/> in a single Undo step, optionally adding native face tracking right after.
-        /// Returns null on success, or an error message (reverting the Undo group on failure).
+        /// Returns null on success, or an error message (reverting the Undo group on failure). <paramref name="nestedUndo"/>:
+        /// inside the caller's Undo step, which takes it back on failure.
         /// </summary>
-        internal static string Execute(Transform root, MigrationPlan plan, bool addNative)
+        internal static string Execute(Transform root, MigrationPlan plan, bool addNative, bool nestedUndo = false)
         {
             if (root == null) return "The avatar is no longer open.";
             if (plan == null) plan = Inspect(root);
@@ -390,9 +457,13 @@ namespace Orbiters.MyAvatar.Editor.FaceTracking
                 return "This avatar already has native face tracking. Review its existing setup first.";
             string undoName = addNative ? "Switch to native face tracking" : "Remove legacy face tracking";
 
-            Undo.IncrementCurrentGroup();
-            int group = Undo.GetCurrentGroup();
-            Undo.SetCurrentGroupName(undoName);
+            int group = 0;
+            if (!nestedUndo)
+            {
+                Undo.IncrementCurrentGroup();
+                group = Undo.GetCurrentGroup();
+                Undo.SetCurrentGroupName(undoName);
+            }
             var createdAssets = new List<string>();
             try
             {
@@ -483,35 +554,72 @@ namespace Orbiters.MyAvatar.Editor.FaceTracking
                     RemoveLegacyMenuItems(descriptor, plan.Menus, undoName, createdAssets);
                 }
 
-                // 5. Add native face tracking when requested.
+                // 5. Add native face tracking when requested, once no other setup brings tracked values any more: else the
+                // avatar would have face tracking twice.
                 if (addNative)
                 {
+                    var still = FaceTrackingSetups.Find(root).FirstOrDefault(s => !s.Native && !Ours(s.Object.transform, root));
+                    if (still != null)
+                    {
+                        Revert(group, nestedUndo, createdAssets);
+                        return StillThere(still, root);
+                    }
                     var report = FaceTrackingDetection.Inspect(root);
                     string problem = FaceTrackingSetup.ApplyNative(root, report, nestedUndo: true);
                     if (problem != null)
                     {
-                        Undo.FlushUndoRecordObjects();
-                        Undo.RevertAllDownToGroup(group);
-                        foreach (string p in createdAssets) AssetDatabase.DeleteAsset(p);
+                        Revert(group, nestedUndo, createdAssets);
                         return problem;
                     }
                 }
 
-                Undo.FlushUndoRecordObjects();
-                Undo.CollapseUndoOperations(group);
-                Undo.IncrementCurrentGroup();
+                if (!nestedUndo)
+                {
+                    Undo.FlushUndoRecordObjects();
+                    Undo.CollapseUndoOperations(group);
+                    Undo.IncrementCurrentGroup();
+                }
                 if (createdAssets.Count > 0 && !UnityEditor.SceneManagement.EditorSceneManager.IsPreviewScene(root.gameObject.scene))
                     GeneratedAssets.Track(createdAssets);
                 return null;
             }
             catch (Exception ex)
             {
-                Undo.FlushUndoRecordObjects();
-                Undo.RevertAllDownToGroup(group);
-                foreach (string p in createdAssets) AssetDatabase.DeleteAsset(p);
+                Revert(group, nestedUndo, createdAssets);
                 Debug.LogException(ex);
                 return "Could not remove legacy face tracking: " + ex.Message;
             }
+        }
+
+        /// <summary>
+        /// Why switching would leave face tracking twice: <paramref name="setup"/> still brings tracked values once the chosen
+        /// parts are taken out.
+        /// </summary>
+        // Under My Avatar's own face tracking, within the avatar.
+        private static bool Ours(Transform transform, Transform root)
+        {
+            for (var t = transform; t != null && t != root; t = t.parent)
+                if (t.GetComponent<MyAvatarFaceTracking>() != null) return true;
+            return false;
+        }
+
+        internal static string StillThere(FaceTrackingSetups.Setup setup, Transform root) =>
+            (setup.By is VRCAvatarDescriptor
+                ? "The avatar's own parameters “" + setup.Parameters.name + "” still declare " + setup.Values.Count + " tracked values that " +
+                  AvatarLeftOut.And(setup.Controllers.Select(c => "“" + c.name + "”").ToList()) + " read"
+                : "“" + setup.Object.name + "” still brings " + setup.Values.Count + " tracked values") +
+            ", so native face tracking would come on beside it and the avatar would have face tracking twice. Nothing changed: " +
+            (setup.By is VRCAvatarDescriptor ? "tick its layers and parameters in the list" : "leave “" + setup.Object.name + "” out or remove it") + ", then switch.";
+
+        // Takes back what a failed switch did: its own Undo step, or (nested) the caller's step does; the copies go either way.
+        private static void Revert(int group, bool nestedUndo, List<string> createdAssets)
+        {
+            if (!nestedUndo)
+            {
+                Undo.FlushUndoRecordObjects();
+                Undo.RevertAllDownToGroup(group);
+            }
+            foreach (string p in createdAssets) AssetDatabase.DeleteAsset(p);
         }
 
         private static AnimatorController OwnController(VRCAvatarDescriptor descriptor, int slotIndex, AnimatorController ctrl,

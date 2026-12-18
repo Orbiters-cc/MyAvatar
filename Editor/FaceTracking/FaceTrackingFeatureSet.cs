@@ -158,9 +158,10 @@ namespace Orbiters.MyAvatar.Editor.FaceTracking
         internal static IEnumerable<(object feature, VRCExpressionParameters asset)> ControllerAssets(GameObject template)
         {
             if (template == null) yield break;
-            foreach (var (_, feature, kind) in VrcFury.Features(template))
+            foreach (var (component, feature, kind) in VrcFury.Features(template))
             {
-                if (kind != "FullController" || !(VrcFury.Field(feature, "prms") is IEnumerable entries)) continue;
+                // What uploads leave out (a setup replaced for another body, tagged EditorOnly) brings no parameter.
+                if (kind != "FullController" || AvatarScope.LeftOut(component.transform, template.transform) || !(VrcFury.Field(feature, "prms") is IEnumerable entries)) continue;
                 foreach (var entry in entries)
                     if (VrcFury.ObjectReference(VrcFury.Field(entry, "parameters")) is VRCExpressionParameters asset)
                         yield return (feature, asset);

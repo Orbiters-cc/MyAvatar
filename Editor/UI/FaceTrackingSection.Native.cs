@@ -8,6 +8,7 @@ using UnityEditor;
 using UnityEngine;
 using UnityEngine.UIElements;
 using VRC.SDK3.Avatars.Components;
+using Orbiters.Toolkit.Editor.VRChat;
 
 namespace Orbiters.MyAvatar.Editor
 {
@@ -54,7 +55,7 @@ namespace Orbiters.MyAvatar.Editor
             int syncedBits = FaceTrackingNative.SyncedBits(marker, root.transform);
             string version = FaceTrackingNative.PawlygonVersion;
             string faceName = marker.face != null ? marker.face.name : (report.Face != null ? report.Face.name : "the face");
-            string coverage = $"“{faceName}” · {report.NativeMappedKeys} of 102 tracking keys mapped · Works with VRChat Selfie Expression, face-tracked headsets, and OSC.";
+            string coverage = $"“{faceName}” · {report.NativeMappedKeys} of 102 tracking keys mapped · Works with VRChat Selfie Expression, face-tracked headsets, and OSC." + LeftOutText();
 
             var (frame, actions) = faceIssue != null
                 ? Hero("CHECK THE FACE", "warning", "VRChat native face tracking", faceIssue, version != null ? "Pawlygon v" + version : null)
@@ -94,7 +95,8 @@ namespace Orbiters.MyAvatar.Editor
             }
 
             var test = MyAvatarEditor.Button("Test live", StartTest);
-            test.AddToClassList(faceIssue != null && faceFound != null ? "ft-ghost" : "ft-primary");
+            // Set up twice: leaving the old one out is the step to take first.
+            test.AddToClassList(faceIssue != null && faceFound != null || report.Foreign.Found ? "ft-ghost" : "ft-primary");
             test.tooltip = "Preview native face tracking live with the built-in simulator or an iPhone (iFacialMocap / Live Link Face), without Play Mode. Settings below update the face live.";
             test.SetEnabled(FaceTrackingNative.SdkSupported);
             actions.Add(test);
@@ -121,8 +123,10 @@ namespace Orbiters.MyAvatar.Editor
                 schedule.Execute(() => { string problem = FaceTrackingSetup.Remove(marker); SetEnabled(true); SetNote(problem, problem != null); shown = null; Refresh(); });
             });
             remove.AddToClassList("avatar-link");
-            remove.tooltip = "Remove native face tracking from this avatar (one Undo step; Pawlygon stays installed).";
+            remove.tooltip = "Remove native face tracking from this avatar (one Undo step; Pawlygon stays installed)." +
+                             (report.LeftOut.Count > 0 ? " " + FaceTrackingReplace.Named(report.LeftOut) + " comes back into uploads." : "");
             Actions.Add(remove);
+            ShowDone(actions);
 
             string problem = FaceTrackingNative.SdkRequirementMessage() ?? FaceTrackingNative.TemplateProblem();
             if (problem == null && FaceTrackingNative.FindComponent(marker.gameObject, FaceTrackingNative.TypeFaceTracking) == null)
@@ -218,11 +222,11 @@ namespace Orbiters.MyAvatar.Editor
             var faceMesh = FaceTrackingSetup.CurrentFace(marker, root.transform)?.sharedMesh;
             bool hasSculptedGrin = faceMesh != null && faceMesh.GetBlendShapeIndex("Grin_L") >= 0;
 
-            // 1. Natural smile & mouth weights (Rexouium adjustments carried to native!)
-            var smileSetting = Setting(nativeFoldBody, "Natural smile & mouth weights", hasSculptedGrin ? "Rexouium tuning" : null, first: true);
+            // 1. Natural smile & mouth weights (tuned for faces with LipTrack shapes, carried to native)
+            var smileSetting = Setting(nativeFoldBody, "Natural smile & mouth weights", hasSculptedGrin ? "Sculpted grin" : null, first: true);
             var smileRow = new VisualElement(); smileRow.AddToClassList("ft-switch-row"); smileSetting.Add(smileRow);
             var smileDesc = new Label(hasSculptedGrin
-                ? "Smiles and frowns reach full at 80%, blending into this face’s sculpted grin (Grin_L/R) when the upper lip rises, with tuned Rexouium lip/cheek/pout weights and eyelid follow."
+                ? "Smiles and frowns reach full at 80%, blending into this face’s sculpted grin (Grin_L/R) when the upper lip rises, with tuned lip, cheek and pout weights and eyelid follow."
                 : "Smiles and frowns reach full at 80%, and smiling with a raised upper lip adds a natural cheek and eye squint.");
             smileDesc.AddToClassList("ft-feature__detail"); smileDesc.AddToClassList("ft-switch-row__text");
             smileRow.Add(smileDesc);
@@ -380,7 +384,7 @@ namespace Orbiters.MyAvatar.Editor
             nativeMeshList = new VisualElement(); nativeMeshList.AddToClassList("ft-adv__mesh-list"); descGroup.Add(nativeMeshList);
             nativeMeshRows.Clear();
             var allMeshes = root.GetComponentsInChildren<SkinnedMeshRenderer>(true)
-                .Where(m => m != null && m.sharedMesh != null && m.sharedMesh.blendShapeCount > 0 && !FaceTrackingNative.IsEditorOnly(m.transform, root.transform))
+                .Where(m => m != null && m.sharedMesh != null && m.sharedMesh.blendShapeCount > 0 && !AvatarScope.LeftOut(m.transform, root.transform))
                 .ToList();
             foreach (var smr in allMeshes)
             {

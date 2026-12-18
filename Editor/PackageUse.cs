@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using Orbiters.Toolkit.Editor.VRChat;
 using UnityEditor;
 using UnityEngine;
 
@@ -24,10 +25,10 @@ namespace Orbiters.MyAvatar.Editor
         /// <param name="skip">A part of the avatar not to look in.</param>
         internal static GameObject Prefab(Transform root, Func<string, bool> isPackageAsset, Transform skip = null)
         {
-            foreach (var transform in root.GetComponentsInChildren<Transform>(true))
+            foreach (var transform in AvatarScope.Components<Transform>(root))
             {
                 if (skip != null && transform.IsChildOf(skip)) continue;
-                if (LeftOut(transform, root)) continue;
+                if (global::Orbiters.Toolkit.Editor.VRChat.AvatarScope.LeftOut(transform, root)) continue;
                 if (PrefabUtility.GetNearestPrefabInstanceRoot(transform.gameObject) != transform.gameObject) continue;
                 if (isPackageAsset(PrefabUtility.GetPrefabAssetPathOfNearestInstanceRoot(transform.gameObject))) return transform.gameObject;
             }
@@ -40,10 +41,10 @@ namespace Orbiters.MyAvatar.Editor
         /// </summary>
         internal static MonoBehaviour Component(Transform root, Func<string, bool> isPackageAsset, Transform skip = null)
         {
-            foreach (var component in root.GetComponentsInChildren<MonoBehaviour>(true))
+            foreach (var component in AvatarScope.Components<MonoBehaviour>(root))
             {
                 if (component == null || (skip != null && component.transform.IsChildOf(skip))) continue;
-                if (LeftOut(component.transform, root)) continue;
+                if (global::Orbiters.Toolkit.Editor.VRChat.AvatarScope.LeftOut(component.transform, root)) continue;
                 string space = component.GetType().Namespace ?? "";
                 if (!space.StartsWith("VF.", StringComparison.Ordinal) && !space.StartsWith("nadena.dev", StringComparison.Ordinal)) continue;
                 if (ReferencesOf(component).Any(reference => reference != null && isPackageAsset(AssetDatabase.GetAssetPath(reference)))) return component;
@@ -54,24 +55,13 @@ namespace Orbiters.MyAvatar.Editor
         /// <summary>Every VRCFury or Modular Avatar component below <paramref name="root"/> referring to an object <paramref name="matches"/> accepts.</summary>
         internal static IEnumerable<MonoBehaviour> Components(Transform root, Func<UnityEngine.Object, bool> matches, Transform skip = null)
         {
-            foreach (var component in root.GetComponentsInChildren<MonoBehaviour>(true))
+            foreach (var component in AvatarScope.Components<MonoBehaviour>(root))
             {
                 if (component == null || (skip != null && component.transform.IsChildOf(skip))) continue;
                 string space = component.GetType().Namespace ?? "";
                 if (!space.StartsWith("VF.", StringComparison.Ordinal) && !space.StartsWith("nadena.dev", StringComparison.Ordinal)) continue;
                 if (ReferencesOf(component).Any(reference => reference != null && matches(reference))) yield return component;
             }
-        }
-
-        /// <summary>Whether <paramref name="transform"/> or a parent up to <paramref name="root"/> is tagged EditorOnly: uploads leave it out.</summary>
-        internal static bool LeftOut(Transform transform, Transform root)
-        {
-            for (var t = transform; t != null; t = t.parent)
-            {
-                if (t.CompareTag("EditorOnly")) return true;
-                if (t == root) break;
-            }
-            return false;
         }
 
         // Every object a component's serialized fields point at (strings and arrays of plain values are skipped).

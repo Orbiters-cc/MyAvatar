@@ -61,12 +61,12 @@ namespace Orbiters.MyAvatar.Editor
             if (status == null) { SetNote("My Avatar does not know where to download " + label + ".", true); return; }
             SetNote(null, false);
             plan.Clear();
-            plan.Add(new PackageSetupPrompt(() => VpmDependencies.PlanAsync(new[] { status }, "My Avatar"), label, accepted =>
+            plan.Add(new PackageSetupPrompt(() => VpmDependencies.PlanAsync(new[] { status }, "My Avatar"), label, async (accepted, progress) =>
             {
                 SessionState.SetString(PendingKey, id);
                 SessionState.SetInt(PendingAvatarKey, avatar != null ? avatar.GetInstanceID() : 0);
                 VpmDependencyInstallResult result;
-                try { result = VpmPlanInstaller.Apply(accepted); }
+                try { result = await VpmPlanInstaller.ApplyAsync(accepted, progress); }
                 catch (Exception ex) { result = new VpmDependencyInstallResult { Errors = { ex.Message } }; }
                 if (result.Success) return ("Installing " + label + "… Unity reloads its scripts, then it opens.", false);
                 SessionState.EraseString(PendingKey);

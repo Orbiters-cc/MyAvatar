@@ -193,6 +193,13 @@ namespace Orbiters.MyAvatar.Editor.FaceTracking
                         string lipShape = FaceTrackingNames.Resolve(key, lipTrackIndex);
                         if (lipShape != null) auto = lipShape;
                     }
+                    // A sided key the auto-fill gave a shape of both sides ("BrowDown" for BrowDownLeft): the face's own
+                    // side ("BrowDown_L") when it has one, so each brow follows its own side.
+                    if (Sided(key) && Side(auto) == 0)
+                    {
+                        string sided = FaceTrackingNames.Resolve(key, fullIndex);
+                        if (sided != null && Side(sided) == Side(key)) auto = sided;
+                    }
                     result[key] = auto;
                     continue;
                 }
@@ -204,6 +211,24 @@ namespace Orbiters.MyAvatar.Editor.FaceTracking
             }
 
             return result;
+        }
+
+        private static bool Sided(string key) => Side(key) != 0;
+
+        // Which side a key or shape is of: -1 left, 1 right, 0 both or none ("BrowDownLeft", "BrowDown_L", "Brow_Down.R").
+        internal static int Side(string name)
+        {
+            if (string.IsNullOrEmpty(name)) return 0;
+            if (name.EndsWith("Left", StringComparison.OrdinalIgnoreCase)) return -1;
+            if (name.EndsWith("Right", StringComparison.OrdinalIgnoreCase)) return 1;
+            int n = name.Length;
+            if (n >= 2 && (name[n - 2] == '_' || name[n - 2] == '.' || name[n - 2] == ' ' || name[n - 2] == '-'))
+            {
+                char c = char.ToUpperInvariant(name[n - 1]);
+                if (c == 'L') return -1;
+                if (c == 'R') return 1;
+            }
+            return 0;
         }
 
         /// <summary>
@@ -226,25 +251,6 @@ namespace Orbiters.MyAvatar.Editor.FaceTracking
                     overrides.Add((key, shape));
             }
             return overrides;
-        }
-
-        /// <summary>Finds a viseme blendshape on <paramref name="blendshapes"/>, matching exact VRChat / Rexouium spellings.</summary>
-        internal static string FindViseme(string[] blendshapes, int visemeIndex)
-        {
-            if (blendshapes == null || visemeIndex < 0 || visemeIndex >= VisemeNames.Length) return null;
-            string v = VisemeNames[visemeIndex];
-            string[] candidates =
-            {
-                "vrc.v_" + v, "v_" + v, "vrc_v_" + v, "viseme_" + v,
-                "AA_V_" + (v == "E" ? "EE" : v == "sil" ? "Sil" : v.ToUpperInvariant()),
-                v,
-            };
-            foreach (string candidate in candidates)
-            {
-                for (int i = 0; i < blendshapes.Length; i++)
-                    if (string.Equals(blendshapes[i], candidate, StringComparison.OrdinalIgnoreCase)) return blendshapes[i];
-            }
-            return null;
         }
 
         /// <summary>All distinct blendshape names across <paramref name="meshes"/>, preserving first-seen order.</summary>

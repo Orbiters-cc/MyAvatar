@@ -158,9 +158,6 @@ namespace Orbiters.MyAvatar.Editor.Locomotion
         private static string LayerName(VRCAvatarDescriptor.AnimLayerType layer) =>
             layer == VRCAvatarDescriptor.AnimLayerType.TPose ? "T-Pose" : layer == VRCAvatarDescriptor.AnimLayerType.IKPose ? "IK Pose" : layer.ToString();
 
-        private static string And(IReadOnlyList<string> words) =>
-            words.Count == 0 ? "" : words.Count == 1 ? words[0] : string.Join(", ", words.Take(words.Count - 1)) + " and " + words[words.Count - 1];
-
         /// <summary>What the locomotion on <paramref name="host"/> replaces, as the frame says it: “its VRCFury Full Controller for Base and Sitting”.</summary>
         internal static string Replaces(GameObject host)
         {
@@ -169,7 +166,7 @@ namespace Orbiters.MyAvatar.Editor.Locomotion
                 foreach (var (component, feature, kind) in VrcFury.Features(host))
                     if (component.gameObject == host && kind == "FullController" && ReplacesLocomotion(feature, out var locomotion, out _))
                         layers.AddRange(locomotion.Where(l => !layers.Contains(l)));
-            return "its VRCFury Full Controller for " + (layers.Count > 0 ? And(layers) : "the locomotion");
+            return "its VRCFury Full Controller for " + (layers.Count > 0 ? AvatarLeftOut.And(layers) : "the locomotion");
         }
 
         /// <summary>
@@ -178,35 +175,12 @@ namespace Orbiters.MyAvatar.Editor.Locomotion
         /// object of its own, not the avatar, with nothing under it, no other component, and Full Controllers that replace
         /// locomotion layers only. EditorOnly leaves out a whole object with all it carries and everything under it.
         /// </summary>
-        internal static string AlsoCarried(GameObject host, Transform root)
-        {
-            if (host == null) return null;
-            if (root != null && host.transform == root) return "everything on the avatar, since it is on the avatar itself";
-            var parts = new List<string>();
-            var vrcFury = VrcFury.Component;
-            foreach (var component in host.GetComponents<Component>())
-            {
-                // A missing script is never built.
-                if (component == null || component is Transform || component is MyAvatarLeftOut) continue;
-                if (vrcFury != null && vrcFury.IsInstanceOfType(component)) continue;
-                parts.Add("its " + ObjectNames.NicifyVariableName(component.GetType().Name));
-            }
-            foreach (var (component, feature, kind) in VrcFury.Features(host))
-            {
-                if (component.gameObject != host) continue;
-                if (kind != "FullController") { parts.Add("its VRCFury " + ObjectNames.NicifyVariableName(kind)); continue; }
-                if (!ReplacesLocomotion(feature, out _, out var others)) { parts.Add("another VRCFury Full Controller of its own"); continue; }
-                if (others.Count > 0) parts.Add("the " + And(others) + " controller" + (others.Count == 1 ? "" : "s") + " in that same Full Controller");
-            }
-            int children = host.transform.childCount;
-            if (children > 0)
-            {
-                var names = Enumerable.Range(0, Math.Min(children, 3)).Select(i => "“" + host.transform.GetChild(i).name + "”").ToList();
-                parts.Add(children == 1 ? "the object " + names[0] + " under it"
-                    : children + " objects under it (" + string.Join(", ", names) + (children > 3 ? "…" : "") + ")");
-            }
-            return parts.Count == 0 ? null : And(parts);
-        }
+        internal static string AlsoCarried(GameObject host, Transform root) =>
+            AvatarLeftOut.AlsoCarried(host, root, belongs: null, feature: (component, feature, kind) =>
+                kind != "FullController" ? "its VRCFury " + ObjectNames.NicifyVariableName(kind)
+                : !ReplacesLocomotion(feature, out _, out var others) ? "another VRCFury Full Controller of its own"
+                : others.Count > 0 ? "the " + AvatarLeftOut.And(others) + " controller" + (others.Count == 1 ? "" : "s") + " in that same Full Controller"
+                : null, lookUnder: false);
 
         /// <summary>
         /// Why <paramref name="others"/> cannot be left out of uploads without taking something else out with them (the first
@@ -226,12 +200,7 @@ namespace Orbiters.MyAvatar.Editor.Locomotion
         }
 
         /// <summary>What My Avatar left out of uploads for GoGoLoco on the avatar of <paramref name="root"/>, still left out.</summary>
-        internal static List<GameObject> LeftOut(Transform root)
-        {
-            if (root == null) return new List<GameObject>();
-            return root.GetComponentsInChildren<MyAvatarLeftOut>(true)
-                .Where(m => m != null && m.madeWayFor == "GoGoLoco" && m.CompareTag("EditorOnly")).Select(m => m.gameObject).ToList();
-        }
+        internal static List<GameObject> LeftOut(Transform root) => AvatarLeftOut.Of(root, "GoGoLoco");
 
         /// <summary>What the frame says of what was left out of uploads for GoGoLoco: “LocomotionReplace” (its VRCFury Full Controller for Base).</summary>
         internal static string Describe(IEnumerable<GameObject> leftOut) =>
@@ -257,19 +226,7 @@ namespace Orbiters.MyAvatar.Editor.Locomotion
         {
             string shared = Shared(others, root);
             if (shared != null) return shared;
-            foreach (var other in others ?? (IReadOnlyList<GameObject>)Array.Empty<GameObject>())
-            {
-                if (other == null || other.CompareTag("EditorOnly")) continue;
-                string previous = other.tag;
-                Undo.RecordObject(other, "Add GoGoLoco");
-                other.tag = "EditorOnly";
-                // Not ?? : in the editor a missing component reads as a fake null.
-                var mark = other.GetComponent<MyAvatarLeftOut>();
-                if (mark == null) mark = Undo.AddComponent<MyAvatarLeftOut>(other);
-                Undo.RecordObject(mark, "Add GoGoLoco");
-                mark.madeWayFor = "GoGoLoco";
-                mark.previousTag = previous;
-            }
+            foreach (var other in others ?? (IReadOnlyList<GameObject>)Array.Empty<GameObject>()) AvatarLeftOut.Mark(other, "GoGoLoco", "Add GoGoLoco");
             return null;
         }
 
@@ -277,18 +234,7 @@ namespace Orbiters.MyAvatar.Editor.Locomotion
         /// Puts back into uploads what <see cref="LeaveOut"/> left out on the avatar of <paramref name="root"/> (its own tag,
         /// the mark removed, in the current Undo step). An object the person tagged EditorOnly themselves has no mark and stays.
         /// </summary>
-        internal static void BringBack(Transform root)
-        {
-            if (root == null) return;
-            foreach (var mark in root.GetComponentsInChildren<MyAvatarLeftOut>(true))
-            {
-                if (mark == null || mark.madeWayFor != "GoGoLoco") continue;
-                var other = mark.gameObject;
-                Undo.RecordObject(other, "Remove GoGoLoco");
-                if (other.CompareTag("EditorOnly")) other.tag = string.IsNullOrEmpty(mark.previousTag) ? "Untagged" : mark.previousTag;
-                Undo.DestroyObjectImmediate(mark);
-            }
-        }
+        internal static void BringBack(Transform root) => AvatarLeftOut.BringBack(root, "GoGoLoco", "Remove GoGoLoco");
 
         /// <summary>What the frame says of <see cref="OtherLocomotion"/>: before GoGoLoco goes on, or once it is on beside it (<paramref name="installed"/>).</summary>
         internal static string OtherLocomotionWarning(IReadOnlyList<GameObject> others, bool installed)

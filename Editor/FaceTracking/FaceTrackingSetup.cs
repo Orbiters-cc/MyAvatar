@@ -70,7 +70,7 @@ namespace Orbiters.MyAvatar.Editor.FaceTracking
             var marker = Undo.AddComponent<MyAvatarFaceTracking>(instance);
             marker.mode = FaceTrackingMode.Native;
             marker.standard = report?.Standard?.Id ?? FaceTrackingStandard.UnifiedExpressions.Id;
-            marker.face = report?.Face ?? FaceTrackingDetection.Face(root);
+            marker.face = report?.Face ?? Orbiters.Toolkit.Editor.VRChat.FaceTrackingFit.Face(root);
             marker.expressiveMouth = true;
             marker.guardAvatarAnimations = true;
             marker.trackingStrength = 1f;
@@ -169,7 +169,7 @@ namespace Orbiters.MyAvatar.Editor.FaceTracking
         {
             if (marker == null || root == null) return null;
             var face = marker.face;
-            return face != null && face.sharedMesh != null && face.transform.IsChildOf(root) ? face : FaceTrackingDetection.Face(root);
+            return face != null && face.sharedMesh != null && face.transform.IsChildOf(root) ? face : Orbiters.Toolkit.Editor.VRChat.FaceTrackingFit.Face(root);
         }
 
         /// <summary>Where the template's "Body" points: the path of its rewrite, "Body" without one, null without a Full Controller.</summary>
@@ -269,7 +269,13 @@ namespace Orbiters.MyAvatar.Editor.FaceTracking
             var descriptor = marker != null ? marker.GetComponentInParent<VRC.SDK3.Avatars.Components.VRCAvatarDescriptor>() : null;
             if (descriptor == null || !FaceTrackingMigration.SafeTemplateObject(marker.gameObject, descriptor.transform, marker))
                 return "This object contains other avatar content. Move it out of the tracking prefab before removing tracking.";
+            Undo.IncrementCurrentGroup();
+            int group = Undo.GetCurrentGroup();
             RemoveTemplate(marker, descriptor.transform, "Remove face tracking");
+            // What it replaced comes back as it was.
+            AvatarLeftOut.BringBack(descriptor.transform, FaceTrackingReplace.MadeWayFor, "Remove face tracking");
+            Undo.SetCurrentGroupName("Remove face tracking");
+            Undo.CollapseUndoOperations(group);
             return null;
         }
 
@@ -337,12 +343,28 @@ namespace Orbiters.MyAvatar.Editor.FaceTracking
 
         internal static string FinishNative(GameObject root)
         {
+            // Replace asked for before the download: the old setup left out and native added, in one step.
+            var old = FaceTrackingReplace.TakePending(root.transform);
+            if (old.Count > 0)
+            {
+                string replaced = FaceTrackingReplace.Replace(root.transform, old);
+                if (replaced == null) Debug.Log("[My Avatar] Face tracking on " + root.name + " replaced: native face tracking for this body, " + FaceTrackingReplace.Named(old) + " left out of uploads.");
+                return replaced;
+            }
+            // The switch to native confirmed before the download: what was ticked comes out and native goes on, in one step.
+            var confirmed = FaceTrackingMigration.TakeConfirmed(root.transform, out bool asked);
+            if (asked)
+            {
+                if (confirmed == null) return "the avatar changed while Pawlygon downloaded. Select “" + FaceTrackingSection.SwitchLabel + "” to review it again and confirm.";
+                FaceTrackingTest.StopAll();
+                string switched = FaceTrackingMigration.Execute(root.transform, confirmed, addNative: true);
+                if (switched == null) Debug.Log("[My Avatar] Face tracking on " + root.name + " switched to native face tracking with Pawlygon VRC Facetracking.");
+                return switched;
+            }
             var report = FaceTrackingDetection.Inspect(root.transform);
             if (report.IsNative || report.ExistingIsNative) return null;
             if (report.SetUp)
-            {
-                return "Packages are ready. Select Switch to native to review this avatar and confirm the removal.";
-            }
+                return "the avatar still has its other face tracking. Select “" + FaceTrackingSection.SwitchLabel + "” to review what comes out and confirm.";
             string problem = report.NativeReady ? ApplyNative(root.transform, report) : "the face no longer has matching native tracking keys";
             if (problem == null) Debug.Log("[My Avatar] Native face tracking set up on " + root.name + " with Pawlygon VRC Facetracking.");
             return problem;

@@ -98,6 +98,8 @@ namespace Orbiters.MyAvatar.Editor
             content.Add(new VrchatReadySection(avatar));
             // A rename or move that broke the avatar's animations: Fix / Leave (Toolkit's AnimationPathWatch).
             content.Add(new AnimationPathsNotice(avatar));
+            // Face tracking that needs a look (made for another body, set up twice): said here, fixed or shown in its card.
+            var faceTrackingNotice = new FaceTrackingNotice(); content.Add(faceTrackingNotice);
             var section = new Label("Drop anything"); section.AddToClassList("section-title"); content.Add(section);
             undo = Button("Undo", () => _ = Run(() => { note = null; TextureChanges.UndoLast(avatar); RefreshResults(); return Task.CompletedTask; }));
             undo.tooltip = "Restore the materials from before this texture set. Click again to redo.";
@@ -149,7 +151,8 @@ namespace Orbiters.MyAvatar.Editor
             content.Add(new ThumbnailSection(avatar, photoshoot));
             content.Add(new PosingSection(avatar));
             content.Add(new AvatarCustomizationSection(avatar));
-            content.Add(new FaceTrackingSection(avatar));
+            faceTracking = new FaceTrackingSection(avatar) { Notice = faceTrackingNotice };
+            content.Add(faceTracking);
             content.Add(new GoGoLocoSection(avatar));
             content.Add(new Expressions.MenuSection(avatar));
             content.Add(new OptimizationSection(avatar));
@@ -179,6 +182,15 @@ namespace Orbiters.MyAvatar.Editor
 
         internal MyAvatar Avatar => avatar;
         internal AccessoriesSection Accessories => accessories;
+        private FaceTrackingSection faceTracking;
+        internal FaceTrackingSection FaceTracking => faceTracking;
+
+        /// <summary>Shows the face tracking card (back from the gallery first), as asked from another tool.</summary>
+        internal void RevealFaceTracking()
+        {
+            if (page != null) CloseGallery();
+            faceTracking?.Reveal();
+        }
         /// <summary>Shown in an Inspector now: its drop field and sections can answer.</summary>
         internal bool Live => active && avatar && root?.panel != null && content != null && content.enabledSelf;
 

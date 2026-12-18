@@ -110,7 +110,7 @@ namespace Orbiters.MyAvatar.Editor.FaceTracking
         internal const string PawlygonPrefabPath = PawlygonPackageFolder + "/Prefabs/!Pawlygon - Face Tracking.prefab";
         internal const string PawlygonRepository = "https://github.com/PawlygonStudio/VRC-Facetracking";
         internal const string PawlygonVpmUrl = "https://vcc.pawlygon.net/index.json";
-        internal const string VrchatDocsUrl = "https://creators.vrchat.com/avatars/face-tracking/";
+        internal const string VrchatDocsUrl = Orbiters.Toolkit.Editor.AvatarFaceTracking.VrchatGuideUrl;
         internal const string RequiredSdkVersion = "3.10.6";
         internal const string RequiredSdkRange = ">=3.10.6 <4.0.0";
         internal const string PawlygonVersionRange = "2.3.0";
@@ -233,23 +233,13 @@ namespace Orbiters.MyAvatar.Editor.FaceTracking
         internal static MonoBehaviour FindExternalPawlygon(Transform root, Transform skip = null)
         {
             if (root == null) return null;
-            foreach (var c in root.GetComponentsInChildren<MonoBehaviour>(true))
+            foreach (var c in AvatarScope.Components<MonoBehaviour>(root))
             {
                 if (c == null || (skip != null && c.transform.IsChildOf(skip))) continue;
-                if (IsEditorOnly(c.transform, root)) continue;
+                if (AvatarScope.LeftOut(c.transform, root)) continue;
                 if (c.GetType().FullName == TypeFaceTracking) return c;
             }
             return null;
-        }
-
-        internal static bool IsEditorOnly(Transform t, Transform root)
-        {
-            for (var cur = t; cur != null; cur = cur.parent)
-            {
-                if (cur.CompareTag("EditorOnly")) return true;
-                if (cur == root) break;
-            }
-            return false;
         }
 
         /// <summary>Whether the avatar descriptor itself has native face tracking configured directly (without Pawlygon).</summary>
@@ -436,8 +426,7 @@ namespace Orbiters.MyAvatar.Editor.FaceTracking
                     SetInt(so, "meshMode", (int)NativeMeshMode.Manual);
                     SetMeshes(so, new[] { face });
                 }
-                if (overrides.Count > 0)
-                    MergeOverrides(so, overrides);
+                Wrote(instance, overrides.Count > 0 ? MergeOverrides(so, overrides) : new List<(string, string)>(), undo);
             }, undo);
 
             // My Avatar's non-destructive build guard handles unguarded FX gestures & blinks at 0 synced bits;
@@ -448,7 +437,11 @@ namespace Orbiters.MyAvatar.Editor.FaceTracking
             }, undo);
         }
 
-        /// <summary>Ensures non-standard shapes on the active meshes are filled into <c>keyOverrides</c> without clobbering manual user entries.</summary>
+        /// <summary>
+        /// Keeps <c>keyOverrides</c> what a fresh setup on this face gives: the mappings My Avatar wrote
+        /// (<see cref="MyAvatarFaceTracking.mapped"/>) are worked out again for the face, any mapping to a shape it no longer
+        /// has goes, and the person's own mappings to shapes it has stay.
+        /// </summary>
         internal static void SyncNonAutoFillOverrides(GameObject instance, Transform root, SkinnedMeshRenderer fallbackFace, bool undo)
         {
             if (instance == null) return;
@@ -461,15 +454,55 @@ namespace Orbiters.MyAvatar.Editor.FaceTracking
             var overrides = FaceTrackingNativeKeys.NonAutoFillOverrides(allShapes, settings.UseAllTrackingKeys);
             bool needsManual = settings.MeshMode == NativeMeshMode.Auto && !FaceTrackingNativeKeys.HasSdkAutoMatch(allShapes);
 
+            var onFace = new HashSet<string>(allShapes, StringComparer.Ordinal);
+            var marker = instance.GetComponent<MyAvatarFaceTracking>();
+            var written = new HashSet<(string, string)>(marker != null && marker.mapped != null ? marker.mapped.Select(m => (m.key, m.blendshape)) : Enumerable.Empty<(string, string)>());
             EditComponent(instance, TypeFaceTracking, "Sync face tracking mappings", so =>
             {
+                // What My Avatar wrote is worked out again below; a mapping to a shape the face no longer has (made for the
+                // body before a version swap) maps nothing and goes, whoever set it.
+                var mapped = so.FindProperty("keyOverrides");
+                if (mapped != null && mapped.isArray)
+                    for (int i = mapped.arraySize - 1; i >= 0; i--)
+                    {
+                        var element = mapped.GetArrayElementAtIndex(i);
+                        string key = element.FindPropertyRelative("key")?.stringValue, shape = element.FindPropertyRelative("blendshape")?.stringValue;
+                        if (written.Contains((key, shape)) || !string.IsNullOrEmpty(shape) && !onFace.Contains(shape)) mapped.DeleteArrayElementAtIndex(i);
+                    }
                 if (needsManual)
                 {
                     SetInt(so, "meshMode", (int)NativeMeshMode.Manual);
                     SetMeshes(so, meshes);
                 }
-                if (overrides.Count > 0) MergeOverrides(so, overrides);
+                Wrote(instance, overrides.Count > 0 ? MergeOverrides(so, overrides) : new List<(string, string)>(), undo);
             }, undo);
+        }
+
+        // Keeps what My Avatar wrote into keyOverrides on its marker.
+        private static void Wrote(GameObject instance, List<(string key, string blendshape)> added, bool undo)
+        {
+            var marker = instance != null ? instance.GetComponent<MyAvatarFaceTracking>() : null;
+            if (marker == null) return;
+            var now = added.Select(a => new FaceTrackingMapping { key = a.key, blendshape = a.blendshape }).ToList();
+            if (marker.mapped != null && marker.mapped.SequenceEqual(now)) return;
+            if (undo) Undo.RecordObject(marker, "Sync face tracking mappings");
+            marker.mapped = now;
+            EditorUtility.SetDirty(marker);
+            if (undo) PrefabUtility.RecordPrefabInstancePropertyModifications(marker);
+        }
+
+        // A version swap (MCB installing a version, or going back) changes the face's shapes: the native mappings follow at once,
+        // so the card and the live test show the new face's mapping. Uploads sync again on their copy (Prepare).
+        [InitializeOnLoadMethod]
+        private static void FollowTheBody() => Orbiters.Toolkit.Editor.Refit.CustomBases.Changed += Resync;
+
+        private static void Resync(Transform root)
+        {
+            if (root == null || EditorApplication.isPlayingOrWillChangePlaymode) return;
+            var marker = AvatarScope.Components<MyAvatarFaceTracking>(root)
+                .FirstOrDefault(m => m != null && m.mode == FaceTrackingMode.Native && !AvatarScope.LeftOut(m.transform, root));
+            var face = marker != null ? FaceTrackingSetup.CurrentFace(marker, root) : null;
+            if (face != null) SyncNonAutoFillOverrides(marker.gameObject, root, face, undo: true);
         }
 
         internal static void SetMeshes(SerializedObject so, IEnumerable<SkinnedMeshRenderer> meshes)
@@ -482,10 +515,12 @@ namespace Orbiters.MyAvatar.Editor.FaceTracking
                 prop.GetArrayElementAtIndex(i).objectReferenceValue = list[i];
         }
 
-        internal static void MergeOverrides(SerializedObject so, IEnumerable<(string key, string blendshape)> additions)
+        /// <summary>Adds the mappings for keys <c>keyOverrides</c> doesn't map yet; returns those added.</summary>
+        internal static List<(string key, string blendshape)> MergeOverrides(SerializedObject so, IEnumerable<(string key, string blendshape)> additions)
         {
+            var added = new List<(string key, string blendshape)>();
             var prop = so.FindProperty("keyOverrides");
-            if (prop == null || !prop.isArray) return;
+            if (prop == null || !prop.isArray) return added;
             var existing = new HashSet<string>(StringComparer.Ordinal);
             for (int i = 0; i < prop.arraySize; i++)
             {
@@ -499,7 +534,9 @@ namespace Orbiters.MyAvatar.Editor.FaceTracking
                 var el = prop.GetArrayElementAtIndex(idx);
                 el.FindPropertyRelative("key").stringValue = key;
                 el.FindPropertyRelative("blendshape").stringValue = blendshape ?? "";
+                added.Add((key, blendshape ?? ""));
             }
+            return added;
         }
 
         /// <summary>The face tracking meshes this setup drives on <paramref name="root"/> (up to 16).</summary>
@@ -516,9 +553,9 @@ namespace Orbiters.MyAvatar.Editor.FaceTracking
             }
             else
             {
-                foreach (var smr in root.GetComponentsInChildren<SkinnedMeshRenderer>(true))
+                foreach (var smr in AvatarScope.Components<SkinnedMeshRenderer>(root))
                 {
-                    if (smr == null || smr.sharedMesh == null || smr.sharedMesh.blendShapeCount == 0 || IsEditorOnly(smr.transform, root)) continue;
+                    if (smr == null || smr.sharedMesh == null || smr.sharedMesh.blendShapeCount == 0 || AvatarScope.LeftOut(smr.transform, root)) continue;
                     var shapes = FaceTrackingNativeKeys.BlendshapesOf(new[] { smr });
                     if (FaceTrackingNativeKeys.HasSdkAutoMatch(shapes)) result.Add(smr);
                 }
@@ -615,9 +652,9 @@ namespace Orbiters.MyAvatar.Editor.FaceTracking
         internal static string IncompatibleOptimizerWarning(Transform root)
         {
             if (root == null) return null;
-            foreach (var c in root.GetComponentsInChildren<MonoBehaviour>(true))
+            foreach (var c in AvatarScope.Components<MonoBehaviour>(root))
             {
-                if (c == null || IsEditorOnly(c.transform, root)) continue;
+                if (c == null || AvatarScope.LeftOut(c.transform, root)) continue;
                 string type = c.GetType().FullName;
                 if (type == "VF.Model.VRCFury")
                 {

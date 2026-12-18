@@ -58,13 +58,16 @@ namespace Orbiters.MyAvatar.Editor
             return await VpmDependencies.PlanAsync(statuses, "My Avatar");
         }
 
-        /// <summary>Installs the plan the user accepted, then finishes on <paramref name="avatar"/>. Returns a note for the user.</summary>
-        internal string Install(MyAvatar avatar, VpmDependencyPlan plan)
+        /// <summary>
+        /// Installs the plan the user accepted with the editor responsive (each step reported to <paramref name="progress"/>),
+        /// then finishes on <paramref name="avatar"/>. Returns a note for the user.
+        /// </summary>
+        internal async Task<string> InstallAsync(MyAvatar avatar, VpmDependencyPlan plan, Action<VpmApplyProgress> progress = null)
         {
             string names = string.Join(" and ", plan.Changes.Select(s => s.DisplayName ?? s.Id));
             Expect(avatar);
             VpmDependencyInstallResult result;
-            try { result = VpmPlanInstaller.Apply(plan); }
+            try { result = await VpmPlanInstaller.ApplyAsync(plan, progress); }
             catch (Exception ex) { result = new VpmDependencyInstallResult { Errors = { ex.Message } }; }
             if (result.Success)
                 return (names.Length > 0 ? "Downloaded " + names + ". " : "") + What + " is set up as soon as Unity has imported " + (names.Length > 0 ? "them." : "everything.");
