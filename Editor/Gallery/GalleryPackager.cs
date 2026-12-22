@@ -262,14 +262,14 @@ namespace Orbiters.MyAvatar.Editor.Gallery
 
         /// <summary>
         /// The oldest VRChat SDK the item's content works with, from what it uses: a local-only contact sender needs 3.7.6,
-        /// a PhysBone permission filter limited to some content types 3.10.0, a parameter driver's Prevent Repeats 3.10.2.
-        /// Else <see cref="OldestVrchatSdk"/>. (The creator's own SDK version used to be the minimum: N4N0 1.0.19, built
-        /// with 3.10.3, refused every older project although it only needs 3.7.6.) A VRChat raycast (the avatar gun's)
-        /// came with a recent SDK whose oldest version is not known here: null, the creator's own SDK stays the minimum.
+        /// a PhysBone permission filter limited to some content types 3.10.0, a parameter driver's Prevent Repeats 3.10.2,
+        /// a VRChat raycast 3.10.3 (the first SDK with VRCRaycast). Else <see cref="OldestVrchatSdk"/>. (The creator's own
+        /// SDK version used to be the minimum: N4N0 1.0.19, built with 3.10.3, refused every older project although it
+        /// only needs 3.7.6.)
         /// </summary>
         internal static string VrchatSdkFloor(IEnumerable<string> paths)
         {
-            bool localSender = false, contentTypes = false, preventRepeats = false;
+            bool localSender = false, contentTypes = false, preventRepeats = false, raycast = false;
             var everything = EverythingContentTypes();
             foreach (string path in paths.Where(p => p.EndsWith(".prefab", StringComparison.OrdinalIgnoreCase) || p.EndsWith(".controller", StringComparison.OrdinalIgnoreCase) || p.EndsWith(".asset", StringComparison.OrdinalIgnoreCase)))
             {
@@ -280,7 +280,7 @@ namespace Orbiters.MyAvatar.Editor.Gallery
                 {
                     if (obj == null) continue;
                     string type = obj.GetType().Name;
-                    if (type == "VRCRaycast") return null;
+                    raycast |= type == "VRCRaycast";
                     if (type != "VRCContactSender" && type != "VRCPhysBone" && type != "VRCAvatarParameterDriver") continue;
                     var so = new SerializedObject(obj);
                     if (type == "VRCContactSender") localSender |= so.FindProperty("localOnly")?.boolValue == true;
@@ -300,11 +300,11 @@ namespace Orbiters.MyAvatar.Editor.Gallery
                     }
                 }
             }
-            return SdkFloor(localSender, contentTypes, preventRepeats);
+            return SdkFloor(localSender, contentTypes, preventRepeats, raycast);
         }
 
-        internal static string SdkFloor(bool localSender, bool contentTypes, bool preventRepeats) =>
-            preventRepeats ? "3.10.2" : contentTypes ? "3.10.0" : localSender ? "3.7.6" : OldestVrchatSdk;
+        internal static string SdkFloor(bool localSender, bool contentTypes, bool preventRepeats, bool raycast = false) =>
+            raycast ? "3.10.3" : preventRepeats ? "3.10.2" : contentTypes ? "3.10.0" : localSender ? "3.7.6" : OldestVrchatSdk;
 
         // DynamicsUsageFlags.Everything on SDKs that have content types (3.10.0+); null before (no filter to compare).
         private static int? EverythingContentTypes()

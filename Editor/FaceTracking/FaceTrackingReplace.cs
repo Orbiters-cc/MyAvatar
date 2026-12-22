@@ -264,7 +264,8 @@ namespace Orbiters.MyAvatar.Editor.FaceTracking
 
         /// <summary>
         /// Replaces face tracking made for another body (<see cref="FaceTrackingFit.Of"/>) with native face tracking for this
-        /// one when nothing needs the person's say, as another tool asks it (MCB after a version swap): Pawlygon and the SDK
+        /// one when nothing needs the person's say, as another tool asks it (MCB after a version swap; on an avatar with no
+        /// face tracking at all, after a migration took an older release's out, native simply goes on): Pawlygon and the SDK
         /// are there, the old setups carry nothing else, and none is in the avatar's own controllers (those are reviewed
         /// first). Null when replaced (<paramref name="old"/> left out of uploads), else why the card must ask; nothing
         /// changes then.
@@ -275,15 +276,24 @@ namespace Orbiters.MyAvatar.Editor.FaceTracking
             if (root == null) return "The avatar is no longer open.";
             var report = FaceTrackingDetection.Inspect(root);
             var fit = report.Fit;
+            // No face tracking at all (an older release's setup came out with it, MCB says): native for this body goes on.
+            if (fit == null && report.Ours == null && Orbiters.Toolkit.Editor.VRChat.FaceTrackingSetups.Find(root).Count == 0)
+                return Ready(report) ?? FaceTrackingSetup.ApplyNative(root, report);
             if (fit == null || !fit.ForAnotherBody) return "This avatar's face tracking already fits its body.";
             if (fit.Setup == root.gameObject) return "This face tracking is part of the avatar's own controllers, so what is taken out needs a review first.";
             old = Old(root, fit);
             string carried = AlsoCarried(old, root);
             if (carried != null) return carried;
+            return Ready(report) ?? Replace(root, old);
+        }
+
+        // Why native face tracking cannot go on without the person's say (no matching shape, an SDK update, a download); null when it can.
+        private static string Ready(FaceTrackingReport report)
+        {
             if (!report.NativeReady) return "None of VRChat's face tracking expressions matches a shape of this face.";
             if (!FaceTrackingNative.SdkSupported) return FaceTrackingNative.SdkRequirementMessage();
             if (FaceTrackingSetup.MissingNative().Count > 0) return "Pawlygon VRC Facetracking needs downloading first.";
-            return Replace(root, old);
+            return null;
         }
 
         /// <summary>The replace asked for on <paramref name="root"/> waits for Pawlygon's download; it finishes by itself once imported.</summary>

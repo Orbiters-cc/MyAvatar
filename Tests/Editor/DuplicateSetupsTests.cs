@@ -427,6 +427,25 @@ namespace Orbiters.MyAvatar.Editor.Tests
             Assert.IsNull(old.GetComponent<MyAvatarLeftOut>());
         }
 
+        // An avatar with no face tracking left (MCB took an older release's out with the rest of its setup and offers to set
+        // it up): the same call adds native for this body, once; asked again, nothing changes.
+        [Test]
+        public void ReplaceWithoutAskingSetsUpNativeWhereNoFaceTrackingIs()
+        {
+            if (!FaceTrackingNative.PawlygonInstalled || !FaceTrackingNative.SdkSupported) Assert.Ignore("Pawlygon VRC Facetracking is not installed.");
+            var root = Avatar();
+            Assert.IsEmpty(Orbiters.Toolkit.Editor.VRChat.FaceTrackingSetups.Find(root.transform));
+            Undo.IncrementCurrentGroup();
+            Assert.IsNull(FaceTrackingReplace.ReplaceWithoutAsking(root.transform, out var old));
+            CollectionAssert.IsEmpty(old, "nothing to leave out");
+            var marker = root.GetComponentInChildren<MyAvatarFaceTracking>(true);
+            Assert.IsNotNull(marker);
+            Assert.AreEqual(FaceTrackingMode.Native, marker.mode);
+            Assert.IsTrue(FaceTrackingDetection.Inspect(root.transform).IsNative);
+            Assert.AreEqual("This avatar's face tracking already fits its body.", FaceTrackingReplace.ReplaceWithoutAsking(root.transform, out _));
+            Assert.AreEqual(1, root.GetComponentsInChildren<MyAvatarFaceTracking>(true).Length);
+        }
+
         [Test]
         public void TheFaceTrackingFrameWarnsStronglyWhenMyAvatarsIsOnBesideAnother()
         {

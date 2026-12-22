@@ -1,5 +1,12 @@
 # My Avatar
 
+## 0.11.11 — 2026-12-22
+
+- **An item's settings can fit it at install.** Gallery items whose settings file declares `heldInHand`, `fitToBody`, `keepOne` or an option's `controllers` (Orbiters Toolkit 0.5.29, Item settings in the documentation) are fitted when added and kept right at upload; packaging names a declaration that is wrong or a field it does not know, and declares the Toolkit. The avatar gun uses them instead of code of its own.
+- A gallery item with a VRChat raycast now asks for SDK 3.10.3 (the first with `VRCRaycast`) instead of the creator's own SDK.
+- **Clothing and props upload with optimization on Big after a custom base.** On an avatar with a version installed by MCB, the short names and the merged toggled meshes no longer leave every toggle pointing at objects that are gone: the clothing, props and parts that start hidden show again when toggled, as in Play Mode. Needs Orbiters Toolkit 0.5.29.
+- **Face tracking can be set up from MCB on an avatar that has none.** When MCB's **Set up face tracking** asks (an older release's face tracking came out with its setup), My Avatar adds VRChat native face tracking made for this body in one Undo step, or opens the Face tracking card when something needs your say first (a download, an SDK update).
+
 ## 0.11.10 — 2026-12-17
 
 - **Face tracking made for another body is recognised.** After a body swap (Ultirex V5 on a Rexouium 1.7), the Face tracking card says the old setup was made for another body, how many of the face shapes it moves this body doesn't have, and offers **Replace with face tracking for this body**: one Undo step that keeps the old setup in the scene, left out of uploads, and adds VRChat native face tracking (downloading Pawlygon first when needed, then finishing by itself). Remove brings the old one back as it was.

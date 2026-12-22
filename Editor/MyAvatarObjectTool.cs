@@ -146,7 +146,8 @@ namespace Orbiters.MyAvatar.Editor
             {
                 result.Replaced = true;
                 result.LeftOut.AddRange(old);
-                Debug.Log("[My Avatar] Face tracking on " + avatarRoot.name + " replaced: native face tracking for this body, " + FaceTracking.FaceTrackingReplace.Named(old) + " left out of uploads.");
+                Debug.Log(old.Count == 0 ? "[My Avatar] Native face tracking set up on " + avatarRoot.name + "."
+                    : "[My Avatar] Face tracking on " + avatarRoot.name + " replaced: native face tracking for this body, " + FaceTracking.FaceTrackingReplace.Named(old) + " left out of uploads.");
             }
             else ShowReplace(avatarRoot);
             return result;

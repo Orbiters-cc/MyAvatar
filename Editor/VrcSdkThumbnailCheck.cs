@@ -20,7 +20,7 @@ namespace Orbiters.MyAvatar.Editor
 
         public bool OnBuildRequested(VRCSDKRequestedBuildType requestedBuildType)
         {
-            if (requestedBuildType != VRCSDKRequestedBuildType.Avatar || VRC_SdkBuilder.ActiveBuildType != VRC_SdkBuilder.BuildType.Publish)
+            if (!VrcSdkPublish.IsAvatarPublish(requestedBuildType))
             {
                 return true;
             }

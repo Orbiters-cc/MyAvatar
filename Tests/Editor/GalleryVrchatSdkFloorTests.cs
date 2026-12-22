@@ -17,6 +17,7 @@ namespace Orbiters.MyAvatar.Editor.Tests
             Assert.AreEqual("3.7.6", GalleryPackager.SdkFloor(localSender: true, contentTypes: false, preventRepeats: false));
             Assert.AreEqual("3.10.0", GalleryPackager.SdkFloor(localSender: true, contentTypes: true, preventRepeats: false));
             Assert.AreEqual("3.10.2", GalleryPackager.SdkFloor(localSender: true, contentTypes: true, preventRepeats: true));
+            Assert.AreEqual("3.10.3", GalleryPackager.SdkFloor(localSender: true, contentTypes: true, preventRepeats: true, raycast: true));
         }
 
         [Test]
@@ -38,9 +39,9 @@ namespace Orbiters.MyAvatar.Editor.Tests
             Assert.AreEqual(">=3.7.2", older[0].range, "a creator on an older SDK than the floor keeps their range");
         }
 
-        // A VRChat raycast (the avatar gun's) came with a recent SDK: its item keeps the creator's SDK as its minimum.
+        // A VRChat raycast came with SDK 3.10.3 (VRCRaycast is in none of 3.7.0 to 3.10.2): its item asks for that one.
         [Test]
-        public void ARaycastKeepsTheCreatorsSdk()
+        public void ARaycastAsksForTheSdkThatBroughtIt()
         {
             string folder = "Assets/__OrbitersSdkFloorTest-" + System.Guid.NewGuid().ToString("N");
             System.IO.Directory.CreateDirectory(folder); AssetDatabase.ImportAsset(folder);
@@ -50,10 +51,10 @@ namespace Orbiters.MyAvatar.Editor.Tests
                 root.AddComponent<VRC.SDK3.Avatars.Components.VRCRaycast>();
                 string path = folder + "/Raycast prop.prefab";
                 PrefabUtility.SaveAsPrefabAsset(root, path);
-                Assert.IsNull(GalleryPackager.VrchatSdkFloor(new[] { path }));
+                Assert.AreEqual("3.10.3", GalleryPackager.VrchatSdkFloor(new[] { path }));
                 var dependencies = new List<GalleryDependency> { new GalleryDependency { id = "com.vrchat.avatars", range = ">=3.10.6" } };
-                GalleryPackager.LowerVrchatSdk(dependencies, null);
-                Assert.AreEqual(">=3.10.6", dependencies[0].range);
+                GalleryPackager.LowerVrchatSdk(dependencies, "3.10.3");
+                Assert.AreEqual(">=3.10.3", dependencies[0].range);
             }
             finally
             {
