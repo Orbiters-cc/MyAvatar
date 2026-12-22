@@ -6,7 +6,6 @@ using System.Threading.Tasks;
 using Orbiters.Toolkit.Editor.Refit;
 using Orbiters.Toolkit.Editor.VRChat.Attachments;
 using Orbiters.Toolkit.Editor.VRChat.Refit;
-using Orbiters.Toolkit.Editor.Vpm;
 using Orbiters.Toolkit.VRChat;
 using UnityEngine;
 using UnityEngine.UIElements;
@@ -247,10 +246,9 @@ namespace Orbiters.MyAvatar.Editor
                 Dismiss = () => RemoveFitNote(attachment),
                 Install = card =>
                 {
-                    var prompt = new DependencyPrompt(RefitEngine.PackageId, "ReFit is not installed yet.", "orbiters.myavatar");
-                    prompt.AddToClassList("fit-card__install");
                     // Unity reloads its scripts after the install: ReFit registers, and the answer continues on its own.
-                    prompt.Installed += Schedule;
+                    var prompt = InstallPrompt(RefitEngine.PackageId, "ReFit", "ReFit is not installed yet.", Schedule);
+                    prompt.AddToClassList("fit-card__install");
                     card.Add(prompt);
                 },
             } : new FitCard.Actions();

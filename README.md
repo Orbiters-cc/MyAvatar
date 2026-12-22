@@ -1,5 +1,9 @@
 # My Avatar
 
+## 0.11.12 — 2026-12-22
+
+- **My Avatar compiles in projects without VRChat's package resolver** (made by Orbiters - N4N0 or ALCOM): opening one asked to enter Safe Mode, with `'Vpm' does not exist in the namespace 'Orbiters.Toolkit.Editor'`. Where Unity cannot install a package an accessory needs, the card says where to add it.
+
 ## 0.11.11 — 2026-12-22
 
 - **An item's settings can fit it at install.** Gallery items whose settings file declares `heldInHand`, `fitToBody`, `keepOne` or an option's `controllers` (Orbiters Toolkit 0.5.29, Item settings in the documentation) are fitted when added and kept right at upload; packaging names a declaration that is wrong or a field it does not know, and declares the Toolkit. The avatar gun uses them instead of code of its own.

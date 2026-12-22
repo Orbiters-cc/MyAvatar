@@ -6,7 +6,6 @@ using System.Threading;
 using System.Threading.Tasks;
 using Orbiters.Toolkit.Editor;
 using Orbiters.Toolkit.Editor.Refit;
-using Orbiters.Toolkit.Editor.Vpm;
 using Orbiters.Toolkit.Editor.VRChat;
 using Orbiters.Toolkit.Editor.VRChat.Attachments;
 using Orbiters.Toolkit.Editor.VRChat.Refit;
@@ -442,14 +441,29 @@ namespace Orbiters.MyAvatar.Editor
         // Bound to an object that was destroyed since; a note bound to nothing is not.
         internal static bool Gone(UnityEngine.Object value) => !ReferenceEquals(value, null) && !value;
 
+        // A package an accessory needs, installed in one click. Only a project with VRChat's package resolver can install
+        // from Unity (projects made by Orbiters - N4N0 or ALCOM have none): the others say where to add it.
+        private static VisualElement InstallPrompt(string package, string name, string pitch, Action installed = null)
+        {
+#if MYAVATAR_VPM
+            var prompt = new Orbiters.Toolkit.Editor.Vpm.DependencyPrompt(package, pitch, "orbiters.myavatar");
+            if (installed != null) prompt.Installed += installed;
+            return prompt;
+#else
+            var text = new Label(pitch + " Add " + name + " to this project in Orbiters - N4N0, ALCOM or the Creator Companion.");
+            text.AddToClassList("accessory-note__text");
+            return text;
+#endif
+        }
+
         private void AddNote(VisualElement parent, MyAvatar.AccessoryNote note)
         {
             if (!string.IsNullOrEmpty(note.fit)) { FitCard(parent, note); return; }
             var row = new VisualElement(); row.AddToClassList("accessory-note"); parent.Add(row);
             var dot = new VisualElement(); dot.AddToClassList("accessory-note__dot"); dot.EnableInClassList("warning", note.warning); row.Add(dot);
             var text = new Label(note.text); text.AddToClassList("accessory-note__text"); row.Add(text);
-            if (note.modularAvatar) parent.Add(new DependencyPrompt("nadena.dev.modular-avatar", "This accessory is made for Modular Avatar.", "orbiters.myavatar"));
-            if (note.vrcFury) parent.Add(new DependencyPrompt("com.vrcfury.vrcfury", "VRCFury adds a menu toggle and exact armature links.", "orbiters.myavatar"));
+            if (note.modularAvatar) parent.Add(InstallPrompt("nadena.dev.modular-avatar", "Modular Avatar", "This accessory is made for Modular Avatar."));
+            if (note.vrcFury) parent.Add(InstallPrompt("com.vrcfury.vrcfury", "VRCFury", "VRCFury adds a menu toggle and exact armature links."));
             if (!string.IsNullOrEmpty(note.duplicate))
             {
                 var path = note.duplicate;
