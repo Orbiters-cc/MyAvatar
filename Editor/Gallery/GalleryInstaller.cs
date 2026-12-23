@@ -38,6 +38,9 @@ namespace Orbiters.MyAvatar.Editor.Gallery
             try { return (await GalleryApi.DetailAsync(job.assetId, AvatarPlatform.Current, null, cancellation))?.creator?.trusted; }
             catch (Exception ex) when (!(ex is OperationCanceledException)) { return null; }
         };
+        /// <summary>Replaced in tests: the server and account in use now, and whether an account is signed in.</summary>
+        internal static Func<string> Context = () => GalleryApi.Context;
+        internal static Func<bool> SignedIn = () => !string.IsNullOrEmpty(GalleryApi.Token);
         // The jobs whose creator's trust was read from Orbiters by this editor, and when: a resumed job asks again.
         private static readonly Dictionary<string, DateTime> TrustRead = new Dictionary<string, DateTime>();
         private static readonly TimeSpan TrustLife = TimeSpan.FromMinutes(10);
@@ -67,7 +70,7 @@ namespace Orbiters.MyAvatar.Editor.Gallery
                 thumbnail = asset.thumbnail, sha256 = variant.sha256, sizeBytes = variant.sizeBytes, parameterBits = variant.parameterBits,
                 platforms = variant.platforms ?? new List<string>(), dependencies = variant.dependencies ?? new List<GalleryDependency>(),
                 manifest = variant.manifest ?? new GalleryManifest(), setupKey = setup?.key, setupLabel = setup?.label, updateOf = updateOf,
-                createdAt = DateTime.UtcNow.Ticks, status = "Starting…", context = GalleryApi.Context,
+                createdAt = DateTime.UtcNow.Ticks, status = "Starting…", context = Context(),
             };
             // A new install of the same asset replaces an old failed or cancelled one on this avatar.
             foreach (var old in GalleryJournal.All.Where(j => j.avatar == job.avatar && j.assetId == asset.id && j.Terminal).ToList()) GalleryJournal.Remove(old);
@@ -102,7 +105,7 @@ namespace Orbiters.MyAvatar.Editor.Gallery
                 creatorId = ContentTrust.SignedInUserId(), creatorTrusted = true, packagePath = packagePath, parameterBits = parameterBits,
                 platforms = new List<string> { AvatarPlatform.Current }, dependencies = dependencies ?? new List<GalleryDependency>(),
                 manifest = manifest ?? new GalleryManifest(), setupKey = setup?.key, setupLabel = setup?.label,
-                stage = GalleryJob.Validate, createdAt = DateTime.UtcNow.Ticks, status = "Checking the package…", progress = 0.4f, context = GalleryApi.Context,
+                stage = GalleryJob.Validate, createdAt = DateTime.UtcNow.Ticks, status = "Checking the package…", progress = 0.4f, context = Context(),
             };
             GalleryJournal.Save(job);
             _ = RunAsync(job);
@@ -115,6 +118,8 @@ namespace Orbiters.MyAvatar.Editor.Gallery
             if (job == null || !job.Waiting) return;
             if (!accept) { Finish(job, GalleryJob.Cancelled, CancelledText(job)); return; }
             if (job.waiting == PackagesQuestion) { ApprovePackages(job); return; }
+            // Answered by signing in (SignedInNow), never by a click alone.
+            if (job.waiting == SignInQuestion) { if (SignedIn()) Continue(job); return; }
             job.accepted.Add(job.waiting);
             job.waiting = null; job.questionLines.Clear(); job.questionSummary = null;
             GalleryJournal.Save(job);
@@ -146,6 +151,13 @@ namespace Orbiters.MyAvatar.Editor.Gallery
         internal static void Retry(GalleryJob job)
         {
             if (job == null || job.stage != GalleryJob.Failed) return;
+            if (StartsOver(job)) { Dismiss(job); return; }
+            // Asked again under another account: from here on it is that account's, which downloads the item itself.
+            if (OtherAccount(job))
+            {
+                DeleteStaged(job);
+                job.packagePath = null; job.context = Context(); job.accepted.Clear();
+            }
             // Once imported it goes on from Attach, which places only what is missing from the avatar.
             job.stage = job.placed.Count > 0 || job.imported ? GalleryJob.Attach : job.assetId > 0 ? GalleryJob.Download : GalleryJob.Validate;
             job.error = null; job.cancelRequested = false;
@@ -180,12 +192,7 @@ namespace Orbiters.MyAvatar.Editor.Gallery
                         break;
                     }
                     while (EditorApplication.isCompiling || EditorApplication.isUpdating) await Task.Delay(150, source.Token);
-                    // Until its files are imported it talks to the server it was started with, as that account: never another.
-                    if (BeforeImport(job.stage) && job.context != GalleryApi.Context)
-                    {
-                        Fail(job, "It was started with another Orbiters account or server (Development environment). Add it again from the gallery.");
-                        break;
-                    }
+                    if (BeforeImport(job.stage) && !SameAccount(job)) break;
                     await Step(job, avatar, source.Token);
                 }
             }
@@ -203,6 +210,80 @@ namespace Orbiters.MyAvatar.Editor.Gallery
                 source.Dispose();
                 AccessoryService.NotifyChanged(FindAvatar(job));
             }
+        }
+
+        // ---- The account and server a job belongs to ----
+
+        /// <summary>What a job waits for while nobody is signed in: it goes on by itself once someone is.</summary>
+        internal const string SignInQuestion = "signin";
+
+        private static (string server, string account) Parts(string context)
+        {
+            // Kept by a version that did not record it: nobody's, on the server in use.
+            if (string.IsNullOrEmpty(context)) return (Parts(Context()).server, Nobody);
+            int bar = context.LastIndexOf('|');
+            return bar < 0 ? (context, Nobody) : (context.Substring(0, bar), context.Substring(bar + 1));
+        }
+
+        private const string Nobody = "0";
+
+        /// <summary>
+        /// Until its files are imported a job talks to the server it was started with, as that account: never another by
+        /// itself. One started while nobody was signed in becomes the account's that signs in on that server. False when it
+        /// stopped or waits, saying what differs.
+        /// </summary>
+        private static bool SameAccount(GalleryJob job)
+        {
+            string now = Context();
+            if (job.context == now) return true;
+            var (server, account) = Parts(job.context);
+            var (serverNow, accountNow) = Parts(now);
+            if (server != serverNow)
+            {
+                Fail(job, "It was started on " + ServerName(server) + ", and My Avatar uses " + ServerName(serverNow) + " now. Add it again from the gallery.", report: false);
+                return false;
+            }
+            if (account == Nobody)
+            {
+                job.context = now;
+                GalleryJournal.Save(job);
+                return true;
+            }
+            if (accountNow == Nobody) { AskSignIn(job); return false; }
+            Fail(job, "It was started with another Orbiters account. Retry goes on with the account signed in now.", report: false);
+            return false;
+        }
+
+        private static string ServerName(string server) =>
+            Uri.TryCreate(server, UriKind.Absolute, out var uri) && OrbitersEnvironment.IsLoopback(uri.Host) ? "the Development server" : "Orbiters";
+
+        private static bool NothingImported(GalleryJob job) => !job.imported && job.placed.Count == 0;
+
+        /// <summary>Whether a failed job belongs to a server no longer in use: its card goes back to Add instead of trying again.</summary>
+        internal static bool StartsOver(GalleryJob job) =>
+            job != null && job.stage == GalleryJob.Failed && NothingImported(job) && Parts(job.context).server != Parts(Context()).server;
+
+        private static bool OtherAccount(GalleryJob job)
+        {
+            string account = Parts(job.context).account, now = Parts(Context()).account;
+            return NothingImported(job) && account != Nobody && now != Nobody && account != now;
+        }
+
+        private static void AskSignIn(GalleryJob job) => Ask(job, SignInQuestion, "Sign in to Orbiters to " + (job.updateOf != null ? "update " : "add ") + job.assetName + ".", null);
+
+        private static void Continue(GalleryJob job)
+        {
+            job.waiting = null; job.questionLines.Clear(); job.questionSummary = null;
+            job.status = "Signed in. Going on…";
+            GalleryJournal.Save(job);
+            _ = RunAsync(job);
+        }
+
+        /// <summary>Someone signed in (or another project on this computer did): what waited for it goes on.</summary>
+        internal static void SignedInNow()
+        {
+            if (!SignedIn()) return;
+            foreach (var job in GalleryJournal.All.Where(j => !j.Terminal && j.waiting == SignInQuestion).ToList()) Continue(job);
         }
 
         private static bool BeforeImport(string stage) => stage == GalleryJob.Queued || stage == GalleryJob.Download || stage == GalleryJob.Validate ||
@@ -238,13 +319,14 @@ namespace Orbiters.MyAvatar.Editor.Gallery
             GalleryJournal.Save(job);
         }
 
-        internal static void Fail(GalleryJob job, string error)
+        /// <param name="report">False for what is no fault (the account or server changed): the card says it, diagnostics do not.</param>
+        internal static void Fail(GalleryJob job, string error, bool report = true)
         {
             job.failureStep = job.stage;
             job.error = error;
             // Shown on the item's card, not logged; diagnostics get it without the names it holds (the item's, the avatar's,
             // the creator's, the setup's and the objects placed).
-            MyAvatarIssueReporter.Reporter.Shown("Gallery " + (job.updateOf != null ? "update" : "install") + " failed at " + job.stage + ": " +
+            if (report) MyAvatarIssueReporter.Reporter.Shown("Gallery " + (job.updateOf != null ? "update" : "install") + " failed at " + job.stage + ": " +
                 OrbitersIssueReporter.WithoutNames(error, Names(job)));
             Finish(job, GalleryJob.Failed, error);
         }
@@ -334,6 +416,8 @@ namespace Orbiters.MyAvatar.Editor.Gallery
                 Move(job, GalleryJob.Validate, "Checking the package…", 0.4f);
                 return;
             }
+            // Every download is an account's: asked here instead of failing on the server's "Authentication required".
+            if (!SignedIn()) { AskSignIn(job); return; }
             double lastSave = 0;
             var result = await Download(job, path, (bytes, total) =>
             {
@@ -343,6 +427,8 @@ namespace Orbiters.MyAvatar.Editor.Gallery
                 if (EditorApplication.timeSinceStartup - lastSave > 0.1) { lastSave = EditorApplication.timeSinceStartup; GalleryJournal.Notify(job); }
             }, cancellation);
             if (result.Cancelled) throw new OperationCanceledException();
+            // The saved sign-in ended (signed out on the website, expired): the same question.
+            if (!result.Success && result.StatusCode == 401) { AskSignIn(job); return; }
             if (!result.Success) { Fail(job, result.Error); return; }
             // The download repeats whether the creator is trusted now: the card's answer may be older.
             string trusted = result.Header("X-Orbiters-Creator-Trusted");
@@ -533,6 +619,7 @@ namespace Orbiters.MyAvatar.Editor.Gallery
         private static void ResumeAfterReload()
         {
             EditorApplication.delayCall += Resume;
+            AuthenticationService.Changed += SignedInNow;
             // A job waiting for its avatar's scene continues when the scene opens.
             UnityEditor.SceneManagement.EditorSceneManager.sceneOpened += (scene, mode) => EditorApplication.delayCall += Resume;
         }
@@ -541,6 +628,7 @@ namespace Orbiters.MyAvatar.Editor.Gallery
         {
             if (EditorApplication.isCompiling || EditorApplication.isUpdating || EditorApplication.isPlayingOrWillChangePlaymode) { EditorApplication.delayCall += Resume; return; }
             foreach (var job in GalleryJournal.All.Where(j => !j.Terminal && !j.Waiting).ToList()) _ = RunAsync(job);
+            SignedInNow();
         }
     }
 }

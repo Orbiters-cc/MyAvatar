@@ -119,10 +119,11 @@ namespace Orbiters.MyAvatar.Editor
             }
         }
 
-        private void Show(UnitGitSummary git)
+        internal void Show(UnitGitSummary git)
         {
             summary.Clear(); graph.Clear(); setup.Clear();
-            if (!string.IsNullOrEmpty(git.Error)) SetNote(git.Error, true); else SetNote(message, messageWarning);
+            // No Git: the card below says so, with the way to get it. Not an error said a second time over it.
+            if (!string.IsNullOrEmpty(git.Error) && git.GitAvailable) SetNote(git.Error, true); else SetNote(message, messageWarning);
             if (!git.GitAvailable)
             {
                 Setup("Git is not installed. Mixer Git needs it to keep the history of your project.",

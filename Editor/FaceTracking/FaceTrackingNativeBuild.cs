@@ -115,11 +115,15 @@ namespace Orbiters.MyAvatar.Editor.FaceTracking
                 var marker = markers.FirstOrDefault(m => m.mode == FaceTrackingMode.Native);
                 if (marker == null) return true;
                 string problem = FaceTrackingNative.SdkRequirementMessage() ?? FaceTrackingNative.TemplateProblem();
+                // The packages can be changed in one click: offered right away, or the person is left with an upload that stops.
+                bool repairable = problem != null && FaceTrackingNative.PackagesNeedChange;
                 if (problem == null && (markers.Count != 1 || FaceTrackingNative.FindComponent(marker.gameObject, FaceTrackingNative.TypeFaceTracking) == null))
                     problem = "Restore the Pawlygon native tracking prefab and keep one active tracking setup on this avatar.";
                 if (problem != null)
                 {
+                    if (repairable) problem += " " + FaceTrackingRepairWindow.Hint;
                     Debug.LogError("[My Avatar] " + problem, avatar);
+                    if (repairable) FaceTrackingRepairWindow.Offer();
                     return false;
                 }
 

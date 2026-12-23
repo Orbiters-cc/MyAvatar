@@ -33,11 +33,11 @@ namespace Orbiters.MyAvatar.Editor
             description.AddToClassList("orbiters-settings__feature-description");
             texts.Add(description);
 
-            var level = new SegmentedControl(OrbitersIssueReporter.LevelNames, index => reporter.MinSeverityLevel = index + 1)
+            var level = new SegmentedControl(OrbitersIssueReporter.SendLevelNames, index => reporter.SendLevel = index)
             {
-                tooltip = "The least severe entry sent: Info, Warning, Error or Exception."
+                tooltip = "The least severe entry sent: Warning, Error or Exception."
             };
-            level.SetIndex(reporter.MinSeverityLevel - 1);
+            level.SetIndex(reporter.SendLevel);
             level.style.marginTop = 4;
             level.SetEnabled(reporter.ShareIssueLogs);
 

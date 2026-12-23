@@ -98,7 +98,10 @@ namespace Orbiters.MyAvatar.Editor.Gallery
             var state = GalleryUI.StateOf(Asset, Installed, Job, out string note);
             fitChip.text = state == GalleryUI.State.Unavailable ? note : "";
             fitChip.style.display = state == GalleryUI.State.Unavailable ? DisplayStyle.Flex : DisplayStyle.None;
-            bool rebuild = state != shown || state == GalleryUI.State.Working;
+            // Two questions in a row (sign in, then the packages it needs) have a button of their own.
+            string asks = state == GalleryUI.State.Question || state == GalleryUI.State.Failed ? GallerySheets.ActionOf(Job) : null;
+            bool rebuild = state != shown || state == GalleryUI.State.Working || asks != shownAction;
+            shownAction = asks;
             State = state;
             if (rebuild) BuildActions(state, note);
             string text = state == GalleryUI.State.Failed ? note : state == GalleryUI.State.Question ? Job?.questionSummary
@@ -110,6 +113,7 @@ namespace Orbiters.MyAvatar.Editor.Gallery
             status.EnableInClassList("warning", state == GalleryUI.State.Question);
         }
 
+        private string shownAction;
         private Label progressLabel;
         private VisualElement progressFill;
         // Seconds after the progress replaces the action before a click on it cancels.
@@ -147,8 +151,8 @@ namespace Orbiters.MyAvatar.Editor.Gallery
                     installed.RegisterCallback<PointerLeaveEvent>(_ => installed.text = "Installed");
                     break;
                 case GalleryUI.State.Update: Primary("Update", "gallery-btn--add", "Update to " + Asset.fit?.release?.version + ": the new version replaces this one once it is on."); break;
-                case GalleryUI.State.Question: Primary("Review", "gallery-btn--question", Job?.questionSummary); break;
-                case GalleryUI.State.Failed: Primary("Retry", "gallery-btn--question", note); break;
+                case GalleryUI.State.Question: Primary(shownAction, "gallery-btn--question", Job?.questionSummary); break;
+                case GalleryUI.State.Failed: Primary(shownAction, "gallery-btn--question", note); break;
                 default:
                     var off = Primary("Unavailable", "gallery-btn--off", Unavailable(Asset));
                     off.SetEnabled(false);

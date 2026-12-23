@@ -1,5 +1,14 @@
 # My Avatar
 
+## 0.11.13 — 2026-12-23
+
+- **A gallery item added while signed out goes on once you sign in.** It asks for the sign-in, then continues by itself with the account that signs in on the same server. Until now it was tied to "no account" and could never finish. An item another account or server started now says which one it needs.
+- **Pawlygon's face tracking 2.4 is accepted.** My Avatar asked for exactly 2.3.0 and stopped the upload of a project that had 2.4. Versions 2.3 and 2.4 both work; with any other one, the message at upload has a button that changes it in one click.
+- My Avatar asks its Inspector to unfold when Mixer or MCB sends it something to do: folded, it never answered, and the request was given up after 10 seconds.
+- A project without Git shows the versioning card without an error about it.
+- A project whose scripts do not compile gets one plain message when an accessory needs them, and no report is sent for it.
+- The Checks page no longer makes Unity log an error on an avatar whose controller has an empty layer. Needs Orbiters Toolkit 0.5.31.
+
 ## 0.11.12 — 2026-12-22
 
 - **My Avatar compiles in projects without VRChat's package resolver** (made by Orbiters - N4N0 or ALCOM): opening one asked to enter Safe Mode, with `'Vpm' does not exist in the namespace 'Orbiters.Toolkit.Editor'`. Where Unity cannot install a package an accessory needs, the card says where to add it.

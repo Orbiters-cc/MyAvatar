@@ -24,7 +24,7 @@ namespace Orbiters.MyAvatar.Editor.FaceTracking
             () => VrcFury.Installed && FaceTrackingDetection.TemplatesInstalled, FinishLegacy);
         /// <summary>The downloads native face tracking needs (Pawlygon VRC Facetracking and SDK 3.10.6+), and avatars waiting for them.</summary>
         internal static readonly PackageSetup DownloadsNative = new PackageSetup("FaceTrackingNative", "native face tracking", "Pawlygon VRC Facetracking",
-            () => FaceTrackingNative.SdkSupported && FaceTrackingNative.PawlygonInstalled, FinishNative);
+            () => !FaceTrackingNative.PackagesNeedChange, FinishNative);
 
         /// <summary>The packages to download before legacy face tracking can be set up (package ids), empty when none.</summary>
         internal static List<string> Missing()

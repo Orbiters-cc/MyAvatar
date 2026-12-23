@@ -585,6 +585,14 @@ namespace Orbiters.MyAvatar.Editor
             });
         }
 
+        // The project's own script errors, which the person was told to fix, are no fault of ours.
+        internal static bool IsFault(Exception error) => !(error is Orbiters.Toolkit.Editor.VRChat.ScriptErrorsException);
+
+        private static void ReportOption(Exception error)
+        {
+            if (IsFault(error)) MyAvatarIssueReporter.Reporter.Shown("Accessories: an item's option could not be changed.", exception: error);
+        }
+
         // A setting the prop offers (N4N0's text slots): its name and a small switch, which shows the new choice at once,
         // then the parameter budget below the list follows. A setting with pictures (N4N0's look) shows the chosen one under
         // its switch, and the other while the pointer is over that choice.
@@ -603,7 +611,7 @@ namespace Orbiters.MyAvatar.Editor
                     {
                         toggle.SetValueWithoutNotify(option.Current == 1);
                         AccessoryService.Status(avatar, "Could not change " + option.Label.ToLowerInvariant() + ": " + e.Message, true, avatar.accessoryNotes);
-                        MyAvatarIssueReporter.Reporter.Shown("Accessories: an item's option could not be changed.", exception: e);
+                        ReportOption(e);
                         return;
                     }
                     Schedule();
@@ -631,7 +639,7 @@ namespace Orbiters.MyAvatar.Editor
                         chosen = option.Current;
                         Show(chosen);
                         AccessoryService.Status(avatar, "Could not change " + option.Label.ToLowerInvariant() + ": " + e.Message, true, avatar.accessoryNotes);
-                        MyAvatarIssueReporter.Reporter.Shown("Accessories: an item's option could not be changed.", exception: e);
+                        ReportOption(e);
                         return;
                     }
                     Schedule();

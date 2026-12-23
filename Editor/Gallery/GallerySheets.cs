@@ -20,6 +20,7 @@ namespace Orbiters.MyAvatar.Editor.Gallery
         internal static void Question(VisualElement content, GalleryJob job, Action<bool> answer, Action closed = null)
         {
             if (GalleryPackagesDialog.Shows(job)) { content.Add(new GalleryPackagesDialog(job, closed)); return; }
+            if (job.waiting == GalleryInstaller.SignInQuestion) { SignIn(content, job, answer, closed); return; }
             string eyebrow, confirm;
             switch (job.waiting)
             {
@@ -43,6 +44,25 @@ namespace Orbiters.MyAvatar.Editor.Gallery
             actions.Add(GalleryUI.Button("Cancel", () => answer(false)));
             actions.Add(GalleryUI.Button(confirm, () => answer(true), job.waiting == "code" ? "gallery-btn--question" : "mcb-button--primary"));
         }
+
+        // Signing in here or in the account row above answers it: the installation goes on and the sheet closes.
+        private static void SignIn(VisualElement content, GalleryJob job, Action<bool> answer, Action closed)
+        {
+            GalleryUI.Text("ORBITERS ACCOUNT", "gallery-sheet__eyebrow", content);
+            GalleryUI.Text(job.questionSummary, "gallery-sheet__title", content);
+            var signIn = new OrbitersSignInElement(null, "Gallery items are downloaded with your Orbiters account. " + job.assetName + " goes on by itself once you are signed in.", "myavatar");
+            signIn.style.marginTop = 12;
+            content.Add(signIn);
+            void Changed(GalleryJob changed) { if (changed.id == job.id && changed.waiting != GalleryInstaller.SignInQuestion) closed?.Invoke(); }
+            signIn.RegisterCallback<AttachToPanelEvent>(_ => { GalleryJournal.Changed -= Changed; GalleryJournal.Changed += Changed; });
+            signIn.RegisterCallback<DetachFromPanelEvent>(_ => GalleryJournal.Changed -= Changed);
+            var actions = GalleryUI.Box("gallery-sheet__actions", content);
+            actions.Add(GalleryUI.Button("Cancel", () => answer(false)));
+        }
+
+        /// <summary>What the button of an item whose job waits for an answer, or failed, says.</summary>
+        internal static string ActionOf(GalleryJob job) => job?.stage == GalleryJob.Failed ? GalleryInstaller.StartsOver(job) ? "Start over" : "Retry" :
+            job?.waiting == GalleryInstaller.SignInQuestion ? "Sign in" : "Review";
 
         // ---- Details ----
 
@@ -84,7 +104,7 @@ namespace Orbiters.MyAvatar.Editor.Gallery
             else if (card.State != GalleryUI.State.Unavailable)
             {
                 string label = card.State == GalleryUI.State.Buy ? "Buy" : card.State == GalleryUI.State.Installed ? "Remove from avatar" : card.State == GalleryUI.State.Update ? "Update"
-                    : card.State == GalleryUI.State.Question ? "Review" : card.State == GalleryUI.State.Failed ? "Retry" : "Cancel";
+                    : card.State == GalleryUI.State.Question || card.State == GalleryUI.State.Failed ? ActionOf(card.Job) : "Cancel";
                 actions.Add(GalleryUI.Button(label, () => primary(card), card.State == GalleryUI.State.Buy ? "gallery-btn--buy" : card.State == GalleryUI.State.Installed ? null : "gallery-btn--add"));
             }
             if (!string.IsNullOrWhiteSpace(asset.shortDescription)) GalleryUI.Text(asset.shortDescription, "gallery-sheet__text", body);

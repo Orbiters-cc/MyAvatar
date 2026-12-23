@@ -112,8 +112,11 @@ namespace Orbiters.MyAvatar.Editor
         public bool Busy(GameObject avatarRoot)
         {
             var avatar = AvatarOn(avatarRoot);
-            return avatar && (AccessoryService.Busy(avatar) || Waiting.Any(r => r.Avatar == avatar));
+            return avatar && (AccessoryService.Busy(avatar) || Asked(avatar));
         }
+
+        /// <summary>Something another view asked for still waits for the avatar's Inspector.</summary>
+        internal static bool Asked(MyAvatar avatar) => Waiting.Any(r => r.Avatar == avatar);
 
         public void Drop(GameObject avatarRoot, string[] paths)
         {
@@ -146,8 +149,8 @@ namespace Orbiters.MyAvatar.Editor
             {
                 result.Replaced = true;
                 result.LeftOut.AddRange(old);
-                Debug.Log(old.Count == 0 ? "[My Avatar] Native face tracking set up on " + avatarRoot.name + "."
-                    : "[My Avatar] Face tracking on " + avatarRoot.name + " replaced: native face tracking for this body, " + FaceTracking.FaceTrackingReplace.Named(old) + " left out of uploads.");
+                Debug.Log(old.Count == 0 ? "[My Avatar] Native face tracking set up on '" + avatarRoot.name + "'."
+                    : "[My Avatar] Face tracking on '" + avatarRoot.name + "' replaced: native face tracking for this body, " + FaceTracking.FaceTrackingReplace.Named(old) + " left out of uploads.");
             }
             else ShowReplace(avatarRoot);
             return result;
@@ -183,10 +186,37 @@ namespace Orbiters.MyAvatar.Editor
             var live = LiveEditor(avatar);
             if (live != null) { work(live); return; }
             Waiting.Add(new Request { Avatar = avatar, Work = work, What = what, Again = again, Asked = EditorApplication.timeSinceStartup });
+            Unfold(avatar);
             Selection.activeGameObject = avatar.gameObject;
             EditorApplication.update -= Pump;
             EditorApplication.update += Pump;
             AvatarObjectTools.NotifyChanged();
+        }
+
+        // Folded in the Inspector, My Avatar builds none of its page (nor would an Inspector of its own: Unity keeps the fold
+        // for every My Avatar), and nothing could answer. What was asked shows there, so it unfolds, as a click on its header
+        // would.
+        private static void Unfold(MyAvatar avatar)
+        {
+            UnityEditorInternal.InternalEditorUtility.SetIsInspectorExpanded(avatar, true);
+            var editors = Resources.FindObjectsOfTypeAll<MyAvatarEditor>().Where(e => e.Avatar == avatar).ToList();
+            if (editors.Count == 0) return;
+            // Each Inspector (a locked one has a tracker of its own) keeps the fold it was built with.
+            var type = typeof(UnityEditor.Editor).Assembly.GetType("UnityEditor.PropertyEditor");
+            var property = type?.GetProperty("tracker", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic);
+            var trackers = property == null ? new List<ActiveEditorTracker>()
+                : Resources.FindObjectsOfTypeAll(type).Select(w => property.GetValue(w) as ActiveEditorTracker).ToList();
+            trackers.Add(ActiveEditorTracker.sharedTracker);
+            foreach (var tracker in trackers.Where(t => t != null).Distinct())
+            {
+                int index = Array.FindIndex(tracker.activeEditors, e => editors.Contains(e as MyAvatarEditor));
+                if (index < 0 || tracker.GetVisible(index) == 1) continue;
+                // The Inspector reads the fold when it builds a component's part of the page, never after.
+                tracker.SetVisible(index, 1);
+                tracker.ForceRebuild();
+            }
+            // Kept for the next time it is built too: the rebuild above stored the fold it found.
+            UnityEditorInternal.InternalEditorUtility.SetIsInspectorExpanded(avatar, true);
         }
 
         // Hands what waits to the avatar's Inspector once one shows it (a selection takes a few frames, and an Inspector
@@ -219,7 +249,7 @@ namespace Orbiters.MyAvatar.Editor
             foreach (var request in requests)
             {
                 Waiting.Remove(request);
-                Debug.LogWarning("[My Avatar] " + request.What + " from another view on " + (request.Avatar ? request.Avatar.name : "an avatar") +
+                Debug.LogWarning("[My Avatar] " + request.What + " from another view on " + (request.Avatar ? "'" + request.Avatar.name + "'" : "an avatar") +
                                  " was not done: " + why + ". Select the avatar and " + request.Again + ".");
             }
             if (Waiting.Count == 0) EditorApplication.update -= Pump;

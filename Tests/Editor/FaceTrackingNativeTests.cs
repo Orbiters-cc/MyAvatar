@@ -891,6 +891,50 @@ namespace Orbiters.MyAvatar.Editor.Tests
             UnityEngine.TestTools.LogAssert.Expect(LogType.Error, new System.Text.RegularExpressions.Regex("Pawlygon"));
             Assert.IsFalse(new FaceTrackingNativeBuild.Prepare().OnPreprocessAvatar(root));
         }
+
+        // Pawlygon was accepted in exactly 2.3.0, so everyone whose project had 2.4 could not upload, and was told to change
+        // it elsewhere (production reports, 2026-12).
+        [Test]
+        public void TheTestedPawlygonVersionsAreAcceptedAndSaidInThePackage()
+        {
+            foreach (string version in new[] { "2.3.0", "2.3.7", "2.4.0", "2.4.1" }) Assert.IsTrue(FaceTrackingNative.Supports(version), version);
+            foreach (string version in new[] { null, "", "2.2.9", "2.5.0", "3.0.0", "beta" }) Assert.IsFalse(FaceTrackingNative.Supports(version), version);
+            var package = Newtonsoft.Json.Linq.JObject.Parse(System.IO.File.ReadAllText(System.IO.Path.GetFullPath("Packages/orbiters.myavatar/package.json")));
+            var ranges = package.Descendants().OfType<Newtonsoft.Json.Linq.JProperty>().Where(p => p.Name == FaceTrackingNative.PawlygonPackageId)
+                .Select(p => (string)(p.Value as Newtonsoft.Json.Linq.JObject)?["version"]).Where(v => v != null).ToList();
+            Assert.IsNotEmpty(ranges);
+            foreach (string range in ranges) Assert.AreEqual(FaceTrackingNative.PawlygonVersionRange, range);
+        }
+
+        [Test]
+        public void AnUploadStoppedByThePawlygonVersionOffersTheChange()
+        {
+            if (!FaceTrackingNative.PawlygonInstalled || !FaceTrackingNative.SdkSupported) Assert.Ignore("Pawlygon VRC Facetracking is not installed.");
+            var root = new GameObject("Avatar"); owned.Add(root);
+            root.AddComponent<VRCAvatarDescriptor>();
+            root.AddComponent<MyAvatarFaceTracking>().mode = FaceTrackingMode.Native;
+            var installed = FaceTrackingNative.InstalledPawlygonVersion;
+            var offer = FaceTrackingRepairWindow.Offer;
+            int offered = 0;
+            FaceTrackingRepairWindow.Offer = () => offered++;
+            try
+            {
+                FaceTrackingNative.InstalledPawlygonVersion = () => "2.5.0";
+                Assert.IsTrue(FaceTrackingNative.PackagesNeedChange);
+                CollectionAssert.Contains(FaceTrackingNative.Missing(), FaceTrackingNative.PawlygonPackageId);
+                UnityEngine.TestTools.LogAssert.Expect(LogType.Error, new System.Text.RegularExpressions.Regex("2\\.3 or 2\\.4.*has 2\\.5\\.0.*installs a version that works", System.Text.RegularExpressions.RegexOptions.Singleline));
+                Assert.IsFalse(new FaceTrackingNativeBuild.Prepare().OnPreprocessAvatar(root));
+                Assert.AreEqual(1, offered);
+
+                // The packages are fine, the avatar is not: no package change would repair it.
+                FaceTrackingNative.InstalledPawlygonVersion = () => "2.4.1";
+                Assert.IsFalse(FaceTrackingNative.PackagesNeedChange);
+                UnityEngine.TestTools.LogAssert.Expect(LogType.Error, new System.Text.RegularExpressions.Regex("Restore the Pawlygon"));
+                Assert.IsFalse(new FaceTrackingNativeBuild.Prepare().OnPreprocessAvatar(root));
+                Assert.AreEqual(1, offered);
+            }
+            finally { FaceTrackingNative.InstalledPawlygonVersion = installed; FaceTrackingRepairWindow.Offer = offer; }
+        }
 #endif
 
         [Test]

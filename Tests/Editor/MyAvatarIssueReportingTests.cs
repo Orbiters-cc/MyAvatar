@@ -40,6 +40,14 @@ namespace Orbiters.MyAvatar.Editor.Tests
             Assert.False(reporter.IsOwnLog(string.Empty, LogType.Error));
         }
 
+        // Script errors are the project's: the person is told to fix them, and nothing is reported.
+        [Test]
+        public void ScriptErrorsOfTheProjectAreNotReported()
+        {
+            Assert.False(AccessoriesSection.IsFault(new Orbiters.Toolkit.Editor.VRChat.ScriptErrorsException()));
+            Assert.True(AccessoriesSection.IsFault(new System.NullReferenceException()));
+        }
+
         [Test]
         public void TheSwitchSaysWhatIsSent()
         {

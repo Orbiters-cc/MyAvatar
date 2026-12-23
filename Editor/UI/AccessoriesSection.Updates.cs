@@ -26,7 +26,7 @@ namespace Orbiters.MyAvatar.Editor
                     if (job.Waiting)
                     {
                         button.text = job.packages?.state == GalleryPackagePlan.Blocked ? "Blocked" :
-                            job.packages?.state == GalleryPackagePlan.Failed ? "Package error" : "Review";
+                            job.packages?.state == GalleryPackagePlan.Failed ? "Package error" : GallerySheets.ActionOf(job);
                         button.tooltip = job.questionSummary;
                         button.SetEnabled(true); button.style.display = DisplayStyle.Flex;
                         return;

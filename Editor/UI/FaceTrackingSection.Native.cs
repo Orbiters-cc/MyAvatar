@@ -133,17 +133,40 @@ namespace Orbiters.MyAvatar.Editor
                 problem = "The native setup is missing its Pawlygon component. Restore the prefab before building.";
             if (problem != null)
             {
-                AddWarningBanner(actions, problem);
+                var banner = AddWarningBanner(actions, problem);
+#if MYAVATAR_VPM
+                if (FaceTrackingNative.PackagesNeedChange)
+                {
+                    var row = new VisualElement(); row.AddToClassList("ft-banner__actions"); banner.Add(row);
+                    Button repair = null;
+                    repair = MyAvatarEditor.Button(FaceTrackingRepairWindow.ActionText, () =>
+                    {
+                        repair.SetEnabled(false);
+                        SetNote(null, false);
+                        plan.Clear();
+                        plan.Add(FaceTrackingRepairWindow.Prompt((note, warning) =>
+                        {
+                            plan.Clear();
+                            SetNote(note, warning);
+                            repair.SetEnabled(true);
+                        }));
+                    });
+                    repair.AddToClassList("mcb-button--primary");
+                    repair.tooltip = "Shows the version My Avatar was tested with and what else changes, then installs it.";
+                    row.Add(repair);
+                }
+#endif
                 test.SetEnabled(false);
             }
             else BuildNativeSettings(frame, marker, s);
         }
 
-        private void AddWarningBanner(VisualElement actions, string text)
+        private VisualElement AddWarningBanner(VisualElement actions, string text)
         {
             var banner = new VisualElement(); banner.AddToClassList("ft-banner");
             var label = new Label(text); label.AddToClassList("ft-banner__text"); banner.Add(label);
             actions.parent.Insert(actions.parent.IndexOf(actions), banner);
+            return banner;
         }
 
         private void UpdateBitsPill(int syncedBits)

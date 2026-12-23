@@ -27,7 +27,7 @@ namespace Orbiters.MyAvatar.Editor.Gallery
         public List<GalleryDependency> dependencies = new List<GalleryDependency>();
         public GalleryManifest manifest = new GalleryManifest();
         public string stage = Queued;
-        /// <summary>What the job waits for the user to decide: "budget", "code", "packages", "conflicts"; null otherwise.</summary>
+        /// <summary>What the job waits for the user to decide: "signin" (someone to sign in), "budget", "code", "packages", "conflicts"; null otherwise.</summary>
         public string waiting;
         /// <summary>Details for the question (code files, files replaced, the dependency plan's lines).</summary>
         public List<string> questionLines = new List<string>();
@@ -51,7 +51,8 @@ namespace Orbiters.MyAvatar.Editor.Gallery
         /// taken as done once the project's files are these.
         /// </summary>
         public List<GalleryFile> expected = new List<GalleryFile>();
-        /// <summary>The server and account the job was started with (<see cref="GalleryApi.Context"/>): it never goes on with another.</summary>
+        /// <summary>The server and account the job was started with (<see cref="GalleryApi.Context"/>): it never goes on with another by
+        /// itself. Started while nobody was signed in, it becomes the account's that signs in.</summary>
         public string context;
         public List<string> placed = new List<string>();
         /// <summary>The installation this one updates: its objects are removed once the new ones are in place.</summary>

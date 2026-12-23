@@ -30,6 +30,8 @@ namespace Orbiters.MyAvatar.Editor.Tests
         private Func<GalleryJob, string, OrbitersTransfer.Progress, System.Threading.CancellationToken, Task<OrbitersTransfer.Result>> download;
         private Func<System.Threading.CancellationToken, Task<KnownCatalog>> known;
         private Func<GalleryJob, System.Threading.CancellationToken, Task<bool?>> trustedNow;
+        private Func<string> context;
+        private Func<bool> signedIn;
         private static readonly string[] Stores = { "gallery-jobs.json", "gallery-ledger.json" };
 
         [SetUp] public void SetUp()
@@ -51,6 +53,17 @@ namespace Orbiters.MyAvatar.Editor.Tests
             GalleryInstaller.KnownDependencies = _ => Task.FromResult(new KnownCatalog());
             GalleryInstaller.RefreshDependencies = GalleryInstaller.KnownDependencies;
             GalleryInstaller.CreatorTrustedNow = (job, cancellation) => Task.FromResult<bool?>(true);
+            context = GalleryInstaller.Context;
+            signedIn = GalleryInstaller.SignedIn;
+            Account(Ann);
+        }
+
+        // The account signed in, on which server; Nobody when signed out.
+        private const string Ann = "11", Bob = "22", Nobody = "0", Production = "https://api.orbiters.cc/", Local = "http://127.0.0.1:4100/";
+        private static void Account(string id, string server = Production)
+        {
+            GalleryInstaller.Context = () => server + "|" + id;
+            GalleryInstaller.SignedIn = () => id != Nobody;
         }
 
         [TearDown] public void TearDown()
@@ -59,6 +72,8 @@ namespace Orbiters.MyAvatar.Editor.Tests
             GalleryInstaller.KnownDependencies = known;
             GalleryInstaller.RefreshDependencies = GalleryApi.FreshDependenciesAsync;
             GalleryInstaller.CreatorTrustedNow = trustedNow;
+            GalleryInstaller.Context = context;
+            GalleryInstaller.SignedIn = signedIn;
             LibraryStore.Override = null;
             foreach (var go in owned) if (go) { Undo.ClearUndo(go); UnityEngine.Object.DestroyImmediate(go); }
             owned.Clear();
@@ -167,6 +182,113 @@ namespace Orbiters.MyAvatar.Editor.Tests
             Assert.That(GalleryInstaller.Installed(avatar), Is.Empty);
             Assert.That(GalleryLedger.Entries.Single(e => e.installId == job.id).removedAt, Is.GreaterThan(0));
             Assert.That(AssetDatabase.LoadAssetAtPath<GameObject>(AssetDatabase.GUIDToAssetPath(guid)), Is.Not.Null, "Removal keeps the project's files.");
+        }
+
+        // Added while signed out, an item asked nobody to sign in, failed, and could never be retried once someone had
+        // (production reports, 2026-12): it asks, and goes on as the account that signs in.
+        [UnityTest] public IEnumerator AddedWhileSignedOutItGoesOnOnceSignedIn()
+        {
+            var avatar = Avatar();
+            var (package, guid, _) = Package("Cap");
+            var asset = Asset(9110, package, guid);
+            int downloads = 0;
+            var real = GalleryInstaller.Download;
+            GalleryInstaller.Download = (j, path, progress, cancellation) => { downloads++; return real(j, path, progress, cancellation); };
+            Account(Nobody);
+            var job = GalleryInstaller.Start(avatar, asset, asset.fit.release, asset.fit.variants[0], null);
+            yield return Until(() => Job(job.id).Waiting || Job(job.id).Terminal);
+            Assert.That(Job(job.id).waiting, Is.EqualTo(GalleryInstaller.SignInQuestion), Job(job.id).error);
+            StringAssert.Contains("Sign in to Orbiters", Job(job.id).questionSummary);
+            Assert.That(GallerySheets.ActionOf(Job(job.id)), Is.EqualTo("Sign in"));
+            Assert.That(downloads, Is.Zero, "Nothing is asked of the server for nobody.");
+            GalleryInstaller.SignedInNow();
+            GalleryInstaller.Answer(Job(job.id), true);
+            yield return null;
+            Assert.That(Job(job.id).waiting, Is.EqualTo(GalleryInstaller.SignInQuestion), "Only signing in answers it.");
+
+            Account(Ann);
+            GalleryInstaller.SignedInNow();
+            yield return Until(() => Job(job.id).Terminal);
+            Assert.That(Job(job.id).stage, Is.EqualTo(GalleryJob.Complete), Job(job.id).error);
+            Assert.That(Job(job.id).context, Is.EqualTo(Production + "|" + Ann), "It is the account's that signed in.");
+            Assert.That(downloads, Is.EqualTo(1));
+            Assert.That(GalleryInstaller.Installed(avatar).Count, Is.EqualTo(1));
+        }
+
+        // The jobs older versions left failed: started for nobody, retried by the account signed in since.
+        [UnityTest] public IEnumerator AnInstallThatFailedWhileSignedOutIsRetriedAfterSigningIn()
+        {
+            var avatar = Avatar();
+            var (package, guid, _) = Package("Beret");
+            var asset = Asset(9111, package, guid);
+            Account(Nobody);
+            var job = GalleryInstaller.Start(avatar, asset, asset.fit.release, asset.fit.variants[0], null);
+            yield return Until(() => Job(job.id).Waiting);
+            Job(job.id).waiting = null;
+            GalleryInstaller.Fail(Job(job.id), "Authentication required", report: false);
+            Account(Ann);
+            Assert.That(GallerySheets.ActionOf(Job(job.id)), Is.EqualTo("Retry"));
+            GalleryInstaller.Retry(Job(job.id));
+            yield return Until(() => Job(job.id).Terminal && Job(job.id).stage != GalleryJob.Failed || Job(job.id).stage == GalleryJob.Failed);
+            Assert.That(Job(job.id).stage, Is.EqualTo(GalleryJob.Complete), Job(job.id).error);
+        }
+
+        // The sign-in ended meanwhile (signed out elsewhere, expired): the server's 401 is the same question.
+        [UnityTest] public IEnumerator ASignInThatEndedIsAskedForAgain()
+        {
+            var avatar = Avatar();
+            var (package, guid, _) = Package("Bonnet");
+            var asset = Asset(9112, package, guid);
+            var real = GalleryInstaller.Download;
+            bool ended = true;
+            GalleryInstaller.Download = (j, path, progress, cancellation) => ended
+                ? Task.FromResult(new OrbitersTransfer.Result { StatusCode = 401, Error = "Authentication required" }) : real(j, path, progress, cancellation);
+            var job = GalleryInstaller.Start(avatar, asset, asset.fit.release, asset.fit.variants[0], null);
+            yield return Until(() => Job(job.id).Waiting || Job(job.id).Terminal);
+            Assert.That(Job(job.id).waiting, Is.EqualTo(GalleryInstaller.SignInQuestion), Job(job.id).error);
+            ended = false;
+            GalleryInstaller.SignedInNow();
+            yield return Until(() => Job(job.id).Terminal);
+            Assert.That(Job(job.id).stage, Is.EqualTo(GalleryJob.Complete), Job(job.id).error);
+        }
+
+        [UnityTest] public IEnumerator AnotherAccountOrServerIsNamedAndRetryKnowsWhatToDo()
+        {
+            var avatar = Avatar();
+            var (package, guid, _) = Package("Crown");
+            var asset = Asset(9113, package, guid);
+            var real = GalleryInstaller.Download;
+            GalleryInstaller.Download = (j, path, progress, cancellation) => Task.FromResult(new OrbitersTransfer.Result { Error = "Offline" });
+            var job = GalleryInstaller.Start(avatar, asset, asset.fit.release, asset.fit.variants[0], null);
+            yield return Until(() => Job(job.id).Terminal);
+            GalleryInstaller.Download = real;
+
+            // Another account: never by itself, but it may be asked to go on as this one.
+            Account(Bob);
+            var kept = Job(job.id);
+            kept.stage = GalleryJob.Download; kept.error = null;
+            _ = GalleryInstaller.RunAsync(kept);
+            yield return Until(() => Job(job.id).Terminal);
+            StringAssert.Contains("another Orbiters account", Job(job.id).error);
+            StringAssert.DoesNotContain("server", Job(job.id).error, "The server is the same.");
+
+            // Another server: the item is another server's.
+            Account(Bob, Local);
+            Assert.That(GallerySheets.ActionOf(Job(job.id)), Is.EqualTo("Start over"));
+            kept = Job(job.id);
+            kept.stage = GalleryJob.Download; kept.error = null;
+            _ = GalleryInstaller.RunAsync(kept);
+            yield return Until(() => Job(job.id).Terminal);
+            StringAssert.Contains("on Orbiters", Job(job.id).error);
+            StringAssert.Contains("the Development server", Job(job.id).error);
+            StringAssert.DoesNotContain("account", Job(job.id).error);
+
+            Account(Bob);
+            Assert.That(GallerySheets.ActionOf(Job(job.id)), Is.EqualTo("Retry"));
+            GalleryInstaller.Retry(Job(job.id));
+            yield return Until(() => Job(job.id).Terminal);
+            Assert.That(Job(job.id).stage, Is.EqualTo(GalleryJob.Complete), Job(job.id).error);
+            Assert.That(Job(job.id).context, Is.EqualTo(Production + "|" + Bob));
         }
 
         [UnityTest] public IEnumerator CodeFromAnUntrustedCreatorWaitsForTheUser()
@@ -472,7 +594,7 @@ namespace Orbiters.MyAvatar.Editor.Tests
                 id = Guid.NewGuid().ToString("N"), avatar = GalleryInstaller.AvatarId(avatar), instance = avatar.GetInstanceID(), avatarName = "Avatar",
                 assetId = 9304, assetName = "Boot", version = "1.0.0", manifest = asset.fit.variants[0].manifest, setupKey = "default",
                 stage = GalleryJob.Import, importing = true, importPath = import, importGuids = new List<string> { guid },
-                expected = new List<GalleryFile> { new GalleryFile { guid = guid, hash = expected } }, context = GalleryApi.Context,
+                expected = new List<GalleryFile> { new GalleryFile { guid = guid, hash = expected } }, context = GalleryInstaller.Context(),
             };
             var wrong = GalleryInstaller.Mismatched(job, System.Threading.CancellationToken.None);
             yield return Until(() => wrong.IsCompleted);

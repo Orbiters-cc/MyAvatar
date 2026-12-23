@@ -113,7 +113,13 @@ namespace Orbiters.MyAvatar.Editor.FaceTracking
         internal const string VrchatDocsUrl = Orbiters.Toolkit.Editor.AvatarFaceTracking.VrchatGuideUrl;
         internal const string RequiredSdkVersion = "3.10.6";
         internal const string RequiredSdkRange = ">=3.10.6 <4.0.0";
-        internal const string PawlygonVersionRange = "2.3.0";
+        /// <summary>
+        /// The Pawlygon versions My Avatar was tested with: its prefab, components, parameters and menu are read and written
+        /// here. The same range is in package.json (a test compares them). A later version is let in once it was tested.
+        /// </summary>
+        internal const string PawlygonVersionRange = ">=2.3.0 <2.5.0";
+        internal const string PawlygonVersions = "2.3 or 2.4";
+        private static readonly Version PawlygonFrom = new Version(2, 3, 0), PawlygonBefore = new Version(2, 5, 0);
         internal const string VrcSdkAvatarsId = "com.vrchat.avatars";
         internal const int MaxMeshes = 16;
 
@@ -137,8 +143,20 @@ namespace Orbiters.MyAvatar.Editor.FaceTracking
             UnityEditor.PackageManager.PackageInfo.FindForAssetPath("Packages/" + VrcSdkAvatarsId)?.version;
 
         /// <summary>Installed Pawlygon VRC Facetracking version, or null.</summary>
-        internal static string PawlygonVersion =>
-            UnityEditor.PackageManager.PackageInfo.FindForAssetPath(PawlygonPackageFolder)?.version;
+        internal static string PawlygonVersion => InstalledPawlygonVersion();
+
+        /// <summary>Replaced in tests.</summary>
+        internal static Func<string> InstalledPawlygonVersion = () => UnityEditor.PackageManager.PackageInfo.FindForAssetPath(PawlygonPackageFolder)?.version;
+
+        /// <summary>Whether My Avatar works with this Pawlygon version (<see cref="PawlygonVersionRange"/>).</summary>
+        internal static bool Supports(string pawlygonVersion) =>
+            Version.TryParse((pawlygonVersion ?? "").Split('-', '+')[0], out var version) && version >= PawlygonFrom && version < PawlygonBefore;
+
+        /// <summary>
+        /// Whether the problem of this project's packages is one <see cref="PlanUpgradeAsync"/> repairs: an SDK too old, or
+        /// Pawlygon missing or in a version My Avatar does not work with.
+        /// </summary>
+        internal static bool PackagesNeedChange => !SdkSupported || !PawlygonInstalled || !Supports(PawlygonVersion);
 
         /// <summary>Whether Pawlygon's package and its ready-to-use prefab are imported in this project.</summary>
         internal static bool PawlygonInstalled =>
@@ -146,8 +164,9 @@ namespace Orbiters.MyAvatar.Editor.FaceTracking
 
         internal static string TemplateProblem()
         {
-            if (PawlygonVersion != PawlygonVersionRange)
-                return $"Native setup requires Pawlygon VRC Facetracking {PawlygonVersionRange}. Select that version in Creator Companion.";
+            string version = PawlygonVersion;
+            if (!Supports(version))
+                return $"Native face tracking needs Pawlygon VRC Facetracking {PawlygonVersions}; this project has {(string.IsNullOrEmpty(version) ? "none" : version)}.";
             var prefab = AssetDatabase.LoadAssetAtPath<GameObject>(PawlygonPrefabPath);
             return prefab != null && FindComponent(prefab, TypeFaceTracking) != null ? null :
                 "The Pawlygon face tracking prefab or script is missing. Restore the package in Creator Companion.";
@@ -164,7 +183,7 @@ namespace Orbiters.MyAvatar.Editor.FaceTracking
         internal static List<string> Missing()
         {
             var missing = new List<string>();
-            if (!PawlygonInstalled) missing.Add(PawlygonPackageId);
+            if (!PawlygonInstalled || !Supports(PawlygonVersion)) missing.Add(PawlygonPackageId);
             return missing;
         }
 
@@ -603,12 +622,12 @@ namespace Orbiters.MyAvatar.Editor.FaceTracking
             return false;
         }
 
-        // Use the same source controllers and mapping plan as the pinned template. A declaration
+        // Use the same source controllers and mapping plan as the supported templates. A declaration
         // alone does not count: the guard builder only creates a parameter when an animation reads it.
         internal static HashSet<string> GuardReaders(VRCAvatarDescriptor descriptor)
         {
             var result = new HashSet<string>(StringComparer.Ordinal);
-            if (descriptor == null || !SdkSupported || PawlygonVersion != PawlygonVersionRange) return result;
+            if (descriptor == null || !SdkSupported || !Supports(PawlygonVersion)) return result;
             var sources = FindType("Pawlygon.FaceTracking.Editor.FTAvatarAssets")?.GetMethod("GetSourceFXControllers");
             var reads = FindType("Pawlygon.FaceTracking.Editor.FaceTrackingGuardsBuilder")?.GetMethod("UsesParameter");
             if (sources?.Invoke(null, new object[] { descriptor }) is IEnumerable<(string, UnityEditor.Animations.AnimatorController, bool)> controllers && reads != null)
@@ -620,7 +639,7 @@ namespace Orbiters.MyAvatar.Editor.FaceTracking
 
         internal static bool HasMappedVisemes(MyAvatarFaceTracking marker, VRCAvatarDescriptor descriptor)
         {
-            if (marker == null || descriptor == null || !SdkSupported || PawlygonVersion != PawlygonVersionRange) return false;
+            if (marker == null || descriptor == null || !SdkSupported || !Supports(PawlygonVersion)) return false;
             var component = FindComponent(marker.gameObject, TypeFaceTracking);
             if (component == null) return false;
             var type = FindType("Pawlygon.FaceTracking.Editor.FaceTrackingSetupPlan");
