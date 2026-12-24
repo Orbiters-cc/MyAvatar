@@ -1,5 +1,10 @@
 # My Avatar
 
+## 0.11.14 — 2026-12-25
+
+- **The fit card no longer has a "Fix clipping" switch.** ReFit 0.9.0 covers skin as part of every fit, so
+  there is nothing left to turn on. How close clothing sits is still yours to choose.
+
 ## 0.11.13 — 2026-12-23
 
 - **A gallery item added while signed out goes on once you sign in.** It asks for the sign-in, then continues by itself with the account that signs in on the same server. Until now it was tied to "no account" and could never finish. An item another account or server started now says which one it needs.
