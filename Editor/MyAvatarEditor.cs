@@ -74,11 +74,19 @@ namespace Orbiters.MyAvatar.Editor
         }
         private void Reload() { Edited(); if (avatar && root != null) RefreshResults(); }
 
+        // Built once on screen: Unity asks the Inspector tabs hidden behind others too, at each selection.
         public override VisualElement CreateInspectorGUI()
+        {
+            var shell = new OrbitersInspectorShell();
+            Orbiters.Toolkit.Editor.ShownContent.WhenShown(shell, () => { if (this && active && avatar) Build(shell); });
+            return shell;
+        }
+
+        internal void Build(OrbitersInspectorShell shell)
         {
             if (TextureAi.Preferences.TryGetPendingChoice(AuthenticationService.GetAuth()?.token, out bool choice))
             { localAiChoice = true; ApplyAiEnabled(choice); }
-            var shell = new OrbitersInspectorShell(); root = shell; root.AddToClassList("myavatar");
+            root = shell; root.AddToClassList("myavatar");
             root.styleSheets.Add(AssetDatabase.LoadAssetAtPath<StyleSheet>("Packages/orbiters.myavatar/Editor/UI/myavatar.uss"));
             var asset = AssetDatabase.LoadAssetAtPath<TextAsset>("Packages/orbiters.myavatar/Editor/UI/MyAvatarLogo.svg.txt");
             if (asset) { var logo = new OrbitersVectorLogo(asset.text, new Vector2(309,258)); logo.AddToClassList("avatar-logo"); shell.Banner.Add(logo); }
@@ -126,7 +134,7 @@ namespace Orbiters.MyAvatar.Editor
             content.Add(hero);
             void ShowHero(string key) { if (key == AccessoriesSection.Feature) hero.style.display = AccessoriesSection.Enabled ? DisplayStyle.Flex : DisplayStyle.None; }
             ShowHero(AccessoriesSection.Feature);
-            Orbiters.Toolkit.Editor.OrbitersFeatures.Changed += ShowHero;
+            if (hero.panel != null) Orbiters.Toolkit.Editor.OrbitersFeatures.Changed += ShowHero;
             hero.RegisterCallback<DetachFromPanelEvent>(_ => Orbiters.Toolkit.Editor.OrbitersFeatures.Changed -= ShowHero);
             // Docked again without a rebuild: it follows the switch again, as it is now.
             hero.RegisterCallback<AttachToPanelEvent>(_ =>
@@ -175,7 +183,6 @@ namespace Orbiters.MyAvatar.Editor
             if (AccessoriesSection.Enabled && content.enabledSelf && SessionState.GetBool(PageKey, false)) ShowPage(GalleryPage(), instant: true);
             // A drop or a ReFit asked from another view (Mixer's Hierarchy) before this Inspector showed the avatar.
             root.schedule.Execute(() => MyAvatarObjectTool.RunWaiting(this)).StartingIn(100);
-            return root;
         }
 
         // ---- Asked from other views (MyAvatarObjectTool) ----

@@ -28,9 +28,9 @@ namespace Orbiters.MyAvatar.Editor
             foreach (var transform in AvatarScope.Components<Transform>(root))
             {
                 if (skip != null && transform.IsChildOf(skip)) continue;
-                if (global::Orbiters.Toolkit.Editor.VRChat.AvatarScope.LeftOut(transform, root)) continue;
                 if (PrefabUtility.GetNearestPrefabInstanceRoot(transform.gameObject) != transform.gameObject) continue;
-                if (isPackageAsset(PrefabUtility.GetPrefabAssetPathOfNearestInstanceRoot(transform.gameObject))) return transform.gameObject;
+                if (!isPackageAsset(PrefabUtility.GetPrefabAssetPathOfNearestInstanceRoot(transform.gameObject))) continue;
+                if (!global::Orbiters.Toolkit.Editor.VRChat.AvatarScope.LeftOut(transform, root)) return transform.gameObject;
             }
             return null;
         }

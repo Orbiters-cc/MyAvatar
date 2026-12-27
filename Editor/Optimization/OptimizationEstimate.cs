@@ -82,6 +82,10 @@ namespace Orbiters.MyAvatar.Editor.Optimization
             public readonly HashSet<string> Waiting = new HashSet<string>(StringComparer.Ordinal);
             /// <summary>The hidden copy being put through the upload's changes, a few of them per editor frame.</summary>
             public Copying Copying;
+            /// <summary>The avatar as it is, read over several frames: its surfaces measured, its counts, the animations it read.</summary>
+            public bool Surfaces;
+            public Measured Reading;
+            public readonly List<EditorCurveBinding> Bindings = new List<EditorCurveBinding>();
             public readonly List<Action> Ready = new List<Action>();
             /// <summary>Since when a tool has been editing the avatar's meshes live (the job waits meanwhile), or null.</summary>
             public double? PausedSince;
@@ -139,7 +143,9 @@ namespace Orbiters.MyAvatar.Editor.Optimization
         /// <summary>The hidden copies the estimates made so far (tests: a texture setting changed makes none).</summary>
         internal static int CopiesMade => state.Copies;
 
-        private static State state = Restore();
+        // What the last script reload kept is read back when first asked for: a reload with no estimate shown since costs nothing.
+        private static State current;
+        private static State state { get => current ??= Restore(); set => current = value; }
 
         // ---- Kept across script reloads ----
         // Measuring copies the whole avatar and simplifies its meshes: seconds of work the Inspector redid after every script
@@ -488,8 +494,22 @@ namespace Orbiters.MyAvatar.Editor.Optimization
                     // The avatar as it is: measured again only when it changed, whatever the settings.
                     if (cached.NowKey != job.Parts.Now)
                     {
+                        // A part a frame: the surface each texture covers (every mesh baked), the avatar's counts and
+                        // download, then the facts a rank plan works from.
                         cached.NowKey = null;
-                        cached.Now = Read(root, Kept(root, McbPrunes), facts: job.Avatar);
+                        if (!job.Surfaces)
+                        {
+                            TextureDensity.MetersPerTexture(job.Avatar, TextureMatching.Slots(job.Avatar));
+                            job.Surfaces = true;
+                            return;
+                        }
+                        if (job.Reading == null)
+                        {
+                            job.Reading = Read(root, Kept(root, McbPrunes), bindings: job.Bindings);
+                            return;
+                        }
+                        job.Reading.Facts = RankEstimates.Read(root, job.Avatar, job.Bindings);
+                        cached.Now = job.Reading;
                         cached.NowKey = job.Parts.Now;
                     }
                     job.Result.Now = Fold(cached.Now, null, null);
@@ -788,9 +808,9 @@ namespace Orbiters.MyAvatar.Editor.Optimization
         }
 
         // A copy is read with the avatar it was copied from (sceneRoot): what the copy no longer says (which item an object
-        // belongs to) is read there. The avatar as it is also keeps its facts (facts), from the bindings the download reads anyway.
+        // belongs to) is read there. The avatar as it is also gets its facts, from the bindings the download reads anyway (bindings).
         private static Measured Read(GameObject root, Func<SkinnedMeshRenderer, ICollection<string>> kept, Dictionary<Mesh, Dictionary<string, long>> sizes = null,
-            GameObject sceneRoot = null, MyAvatar facts = null)
+            GameObject sceneRoot = null, List<EditorCurveBinding> bindings = null)
         {
             var measured = new Measured
             {
@@ -806,9 +826,7 @@ namespace Orbiters.MyAvatar.Editor.Optimization
                             var texture = material.GetTexture(id);
                             if (texture != null) measured.Textures.Add(texture);
                         }
-            var bindings = facts ? new List<EditorCurveBinding>() : null;
             measured.Contents = DownloadSize.Read(root, kept, sizes, sceneRoot, bindings);
-            if (facts) measured.Facts = RankEstimates.Read(root, facts, bindings);
             // What a rank plan works from: what costs most in each category (read once, textures sized for each platform at the fold).
             measured.Contributors = RankContributors.Of(root, sceneRoot);
             var desktop = root.GetComponentsInChildren<Renderer>(true).SelectMany(r => r.sharedMaterials)

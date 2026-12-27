@@ -59,7 +59,6 @@ namespace Orbiters.MyAvatar.Editor
             GalleryJob Current() => GalleryUpdates.Job(avatar, installed);
             void JobChanged(GalleryJob job) { if (job != null && job.assetId == installed.assetId) Show(job); }
             // Listening while on screen: docked again (or the Inspector rebuilt), it listens again and catches up.
-            GalleryJournal.Changed += JobChanged;
             button.RegisterCallback<AttachToPanelEvent>(_ => { GalleryJournal.Changed -= JobChanged; GalleryJournal.Changed += JobChanged; Show(Current()); });
             button.RegisterCallback<DetachFromPanelEvent>(_ => GalleryJournal.Changed -= JobChanged);
             Show(Current());

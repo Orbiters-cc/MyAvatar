@@ -1,5 +1,18 @@
 # My Avatar
 
+## 0.11.15 — 2026-12-27
+
+- **Unity no longer freezes for half a minute or more when you click something.** Inspector tabs hidden behind another tab
+  kept a copy of My Avatar for every object you had selected, and all of these copies worked again at each change. It got
+  worse the longer the project stayed open. A hidden tab now builds nothing until you look at it.
+- **Saving or importing any file no longer stalls Unity on an avatar with pink materials.** The Materials card planned every
+  fix again at each project change (about 0.8 s with 16 of them); it does so only when one of these materials, or the
+  shaders of the project, changed.
+- The Optimization card reads the avatar over several frames instead of one: a single pause of up to 2 seconds after an edit
+  is now a few short ones, and scripts reload about 0.4 s sooner.
+- The Face tracking, GoGoLoco and Accessories cards refresh with less work.
+- Needs Orbiters Toolkit 0.5.37.
+
 ## 0.11.14 — 2026-12-25
 
 - **The fit card no longer has a "Fix clipping" switch.** ReFit 0.9.0 covers skin as part of every fit, so

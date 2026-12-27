@@ -182,7 +182,36 @@ namespace Orbiters.MyAvatar.Editor
         /// reading the materials' files or planning: what <see cref="Inspect"/> finds changed when the key changed.
         /// </summary>
         internal static string Key(GameObject root, bool fromSnapshot = false) =>
-            string.Join("|", Find(root, fromSnapshot).Select(e => e.Material.GetInstanceID() + ":" + e.Problem + ":" + string.Join(",", e.Renderers.Select(r => r.GetInstanceID()))));
+            Key(Find(root, fromSnapshot));
+
+        private static string Key(List<BrokenMaterial> found) =>
+            string.Join("|", found.Select(e => e.Material.GetInstanceID() + ":" + e.Problem + ":" + string.Join(",", e.Renderers.Select(r => r.GetInstanceID()))));
+
+        // The last plan of each avatar, with what it was made from.
+        private static readonly Dictionary<int, (string from, List<BrokenMaterial> plan)> Planned = new Dictionary<int, (string, List<BrokenMaterial>)>();
+
+        /// <summary>
+        /// What <see cref="Inspect"/> finds, planned again only when what it reads changed: what does not render, those
+        /// materials' files or values, or the shaders in the project. For views that ask after every import and every
+        /// selection (planning reads each material's saved values against every shader it could move to).
+        /// </summary>
+        internal static List<BrokenMaterial> Current(GameObject root)
+        {
+            var found = Find(root, fromSnapshot: true);
+            if (found.Count == 0) return found;
+            var from = new System.Text.StringBuilder(Key(found));
+            foreach (var entry in found)
+                from.Append('|').Append(EditorUtility.GetDirtyCount(entry.Material)).Append(':').Append(AssetDatabase.GetAssetDependencyHash(entry.AssetPath)).Append(':').Append(ReadOnly(entry.Material));
+            ulong shaders = 17;
+            foreach (var info in ShaderUtil.GetAllShaderInfo())
+                if (info.supported && !info.hasErrors) shaders = unchecked(shaders * 1099511628211UL + (uint)info.name.GetHashCode());
+            string stamp = from.Append('|').Append(shaders).ToString();
+            int id = root.GetInstanceID();
+            if (Planned.TryGetValue(id, out var known) && known.from == stamp) return known.plan;
+            var plan = Inspect(root, fromSnapshot: true);
+            Planned[id] = (stamp, plan);
+            return plan;
+        }
 
         private static List<BrokenMaterial> Find(GameObject root, bool fromSnapshot)
         {

@@ -119,7 +119,7 @@ namespace Orbiters.MyAvatar.Editor
             string key = BrokenMaterials.Key(root, fromSnapshot: true);
             if (key == brokenKey && !projectChanged) return broken;
             brokenKey = key; projectChanged = false;
-            return broken = key.Length == 0 ? new List<BrokenMaterial>() : BrokenMaterials.Inspect(root, fromSnapshot: true);
+            return broken = key.Length == 0 ? new List<BrokenMaterial>() : BrokenMaterials.Current(root);
         }
 
         private void Refresh()

@@ -67,10 +67,9 @@ namespace Orbiters.MyAvatar.Editor
             notes = new VisualElement(); notes.AddToClassList("accessory-notes"); Body.Add(notes);
             list = new VisualElement(); list.AddToClassList("accessory-list"); Body.Add(list);
 
-            Subscribe();
             RegisterCallback<DetachFromPanelEvent>(_ => { Detach(); detached = true; });
-            // Docked again or the Inspector rebuilt: it listens again and catches up on what changed meanwhile.
-            RegisterCallback<AttachToPanelEvent>(_ => { if (!detached) return; detached = false; Subscribe(); Schedule(); });
+            // It listens while on screen only. Docked again or the Inspector rebuilt: it catches up on what changed meanwhile.
+            RegisterCallback<AttachToPanelEvent>(_ => { Subscribe(); if (detached) { detached = false; Schedule(); } });
             FeatureChanged(Feature);
         }
 

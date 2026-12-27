@@ -72,6 +72,10 @@ namespace Orbiters.MyAvatar.Editor
         }
 
         private static readonly Dictionary<int, Watched> Avatars = new Dictionary<int, Watched>();
+
+        /// <summary>How many watchers this avatar has (for tests: a view that is gone leaves none).</summary>
+        internal static int WatcherCount(MyAvatar avatar) => Avatars.TryGetValue(avatar.GetInstanceID(), out var watched) ? watched.watchers.Count : 0;
+
         private static bool hooked;
         private static IDisposable ticking;
 

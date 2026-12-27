@@ -35,7 +35,6 @@ namespace Orbiters.MyAvatar.Editor
             physics = new VisualElement(); physics.AddToClassList("custom__physics"); frame.Add(physics);
             looks = new VisualElement(); looks.AddToClassList("custom__looks"); frame.Add(looks);
             BuildLooks();
-            Subscribe();
             // Listening while on screen: docked again (or the Inspector rebuilt), it listens again and catches up.
             // The constructor just looked: only a later attach (docked again) catches up on what changed meanwhile.
             RegisterCallback<AttachToPanelEvent>(_ => { Subscribe(); if (attached) { undone = true; Schedule(); } attached = true; });

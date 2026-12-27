@@ -220,7 +220,7 @@ namespace Orbiters.MyAvatar.Editor
         {
             if (!avatar) return;
             // Its Inspector shows the drop as if it had just been made there.
-            var editor = Resources.FindObjectsOfTypeAll<MyAvatarEditor>().FirstOrDefault(e => e != null && e.target == avatar && e.Accessories != null);
+            var editor = Resources.FindObjectsOfTypeAll<MyAvatarEditor>().FirstOrDefault(e => e != null && e.target == avatar && e.Live);
             if (editor != null) { editor.DropFromElsewhere(paths); return; }
             try { await AccessoryService.DropAsync(avatar, paths, (_, __) => { }, CancellationToken.None); }
             catch (Exception ex)

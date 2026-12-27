@@ -450,13 +450,15 @@ namespace Orbiters.MyAvatar.Editor
         {
             bool pro = saved.Tag("OriginalShader").IndexOf("Pro", StringComparison.OrdinalIgnoreCase) >= 0;
             Shader best = null; int score = -1;
+            // Every shader's thousands of properties are looked up: in one set.
+            var set = new HashSet<string>(saved.Floats.Keys.Concat(saved.Colors.Keys).Concat(saved.Textures.Keys), StringComparer.Ordinal);
             foreach (string name in catalog.Names(n => n.StartsWith(".poiyomi/", StringComparison.Ordinal) &&
                          n.IndexOf("/Old Versions/", StringComparison.Ordinal) < 0 && n.IndexOf("/Extras/", StringComparison.Ordinal) < 0 &&
                          (pro || n.IndexOf("Poiyomi Pro", StringComparison.OrdinalIgnoreCase) < 0)))
             {
                 var shader = catalog.Find(name);
                 if (!shader) continue;
-                int matches = catalog.Properties(shader).Count(saved.Has);
+                int matches = catalog.Properties(shader).Count(set.Contains);
                 if (matches > score || (matches == score && name == PoiyomiToon)) { best = shader; score = matches; }
             }
             return best;

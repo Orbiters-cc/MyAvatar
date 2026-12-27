@@ -78,6 +78,26 @@ namespace Orbiters.MyAvatar.Editor.Tests
         }
 
         [Test]
+        public void ThePlanIsMadeAgainOnlyOnceAMaterialItReadsChanged()
+        {
+            var body = Broken("Body", Guid.NewGuid().ToString("N"), m => m.SetColor("_Color", Color.red));
+            var root = Avatar();
+            Part(root, "Body", body);
+
+            var first = BrokenMaterials.Current(root);
+            Assert.AreEqual(1, first.Count);
+            Assert.AreEqual(Color.red, first[0].Surface.Color);
+            Png("Unrelated", new Color32(1, 2, 3, 255));
+            Assert.AreSame(first, BrokenMaterials.Current(root), "another file imported: nothing to plan again");
+
+            body.SetColor("_Color", Color.blue);
+            EditorUtility.SetDirty(body);
+            var second = BrokenMaterials.Current(root);
+            Assert.AreNotSame(first, second);
+            Assert.AreEqual(Color.blue, second[0].Surface.Color);
+        }
+
+        [Test]
         public void FamiliesAndVariantsAreRecognized()
         {
             Assert.AreEqual(ShaderFamily.LilToon, MaterialShaders.Detect(new SavedMaterial { ShaderGuid = LilToonTransparent }));

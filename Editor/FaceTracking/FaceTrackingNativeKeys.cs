@@ -141,6 +141,9 @@ namespace Orbiters.MyAvatar.Editor.FaceTracking
             return false;
         }
 
+        // What ResolveAll answered for the last few faces, by their shape names.
+        private static readonly Dictionary<string, Dictionary<string, string>> Resolved = new Dictionary<string, Dictionary<string, string>>(StringComparer.Ordinal);
+
         /// <summary>
         /// Resolves every native tracking key onto <paramref name="blendshapes"/>: VRChat SDK's own auto-fill first, then
         /// My Avatar's alias table (<see cref="FaceTrackingNames"/>, preferring <c>LipTrack_*</c> mouth shapes on faces that
@@ -151,6 +154,10 @@ namespace Orbiters.MyAvatar.Editor.FaceTracking
             var names = (blendshapes ?? Enumerable.Empty<string>()).Where(n => !string.IsNullOrEmpty(n)).Distinct(StringComparer.Ordinal).ToArray();
             var result = new Dictionary<string, string>(StringComparer.Ordinal);
             if (names.Length == 0) return result;
+
+            // The answer depends on the names alone, and the face tracking card asks at every change of the avatar.
+            string asked = (useAllKeys ? "all\n" : "basic\n") + string.Join("\n", names);
+            if (Resolved.TryGetValue(asked, out var known)) return new Dictionary<string, string>(known, StringComparer.Ordinal);
 
             var exactSet = new HashSet<string>(names, StringComparer.Ordinal);
             var fullIndex = FaceTrackingNames.Index(names);
@@ -210,6 +217,8 @@ namespace Orbiters.MyAvatar.Editor.FaceTracking
                 if (resolved != null) result[key] = resolved;
             }
 
+            if (Resolved.Count >= 16) Resolved.Clear();
+            Resolved[asked] = new Dictionary<string, string>(result, StringComparer.Ordinal);
             return result;
         }
 

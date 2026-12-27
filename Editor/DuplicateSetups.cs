@@ -126,9 +126,9 @@ namespace Orbiters.MyAvatar.Editor
             var carriers = new List<GameObject>();
             foreach (var transform in root.GetComponentsInChildren<Transform>(true))
             {
-                if (Skipped(transform, root, ours)) continue;
                 if (PrefabUtility.GetNearestPrefabInstanceRoot(transform.gameObject) == transform.gameObject &&
-                    family.IsPackageAsset(PrefabUtility.GetPrefabAssetPathOfNearestInstanceRoot(transform.gameObject)))
+                    family.IsPackageAsset(PrefabUtility.GetPrefabAssetPathOfNearestInstanceRoot(transform.gameObject)) &&
+                    !Skipped(transform, root, ours))
                     carriers.Add(transform.gameObject);
             }
             foreach (var component in PackageUse.Components(root, reference => Carries(reference, family), ours))

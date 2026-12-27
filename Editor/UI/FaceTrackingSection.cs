@@ -44,9 +44,8 @@ namespace Orbiters.MyAvatar.Editor
             note = new Label(); note.AddToClassList("ft-note"); note.style.display = DisplayStyle.None; Body.Add(note);
             creditSlot = new VisualElement(); Body.Add(creditSlot);
             UpdateCredit(legacy: false);
-            Subscribe();
             RegisterCallback<DetachFromPanelEvent>(_ => { Unsubscribe(); detached = true; FaceTrackingTest.Current?.Unwatch(this); });
-            // Back in a panel (the Inspector rebuilt or docked again): listen again, and catch up on what changed meanwhile.
+            // It listens while in a panel only. Back in one (the Inspector rebuilt or docked again): listen again, and catch up on what changed meanwhile.
             RegisterCallback<AttachToPanelEvent>(_ =>
             {
                 Subscribe();

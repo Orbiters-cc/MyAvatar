@@ -31,9 +31,8 @@ namespace Orbiters.MyAvatar.Editor
             status = new Label(); status.AddToClassList("avatar-section__note"); Body.Add(status);
             list = new VisualElement(); list.AddToClassList("posing-list"); Body.Add(list);
 
-            XRayGizmoService.Changed += Refresh; MirrorPoseService.Changed += Refresh; AccessoryPoseSync.Changed += Refresh;
+            RegisterCallback<AttachToPanelEvent>(_ => { XRayGizmoService.Changed += Refresh; MirrorPoseService.Changed += Refresh; AccessoryPoseSync.Changed += Refresh; Refresh(); });
             RegisterCallback<DetachFromPanelEvent>(_ => { XRayGizmoService.Changed -= Refresh; MirrorPoseService.Changed -= Refresh; AccessoryPoseSync.Changed -= Refresh; });
-            Refresh();
         }
 
         private static IconButton Tile(VisualElement row, IconGlyph glyph, string label, string tooltip, System.Action action)

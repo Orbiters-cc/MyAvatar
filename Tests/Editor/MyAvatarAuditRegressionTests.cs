@@ -62,12 +62,28 @@ namespace Orbiters.MyAvatar.Editor.Tests
             if (task.IsFaulted) throw task.Exception.GetBaseException();
         }
 
+        // Unity asks the Inspector tabs hidden behind others for their inspectors too, at each selection. Each hidden copy was
+        // built whole and kept listening for good: after a while one click refreshed hundreds of them (minutes of "Hold on").
+        [Test]
+        public void AnInspectorNeverOnScreenBuildsNothingAndListensToNothing()
+        {
+            for (int i = 0; i < 3; i++)
+            {
+                var hidden = editor.CreateInspectorGUI();
+                Assert.That(hidden.Q<AccessoriesSection>(), Is.Null, "no section is built off screen");
+            }
+            Assert.That(AvatarChanges.WatcherCount(avatar), Is.Zero);
+            // Even built, sections listen on screen only.
+            editor.Build(new OrbitersInspectorShell());
+            Assert.That(AvatarChanges.WatcherCount(avatar), Is.Zero, "a built page that is on no screen");
+        }
+
         // Checks moved to the Orbiters settings window: the main page has no Checks section, the settings window's
         // "My Avatar · Checks" card shows them for the avatar whose My Avatar opened it, and says which one.
         [Test]
         public void ChecksLiveInTheSettingsWindowNotOnTheMainPage()
         {
-            var page = editor.CreateInspectorGUI();
+            var page = new OrbitersInspectorShell(); editor.Build(page);
             Assert.That(page.Q<ChecksSection>(), Is.Null, "no Checks section on the main page");
             Assert.That(page.Q<VisualElement>(name: "checks-hero"), Is.Null);
             Assert.That(page.Query<Label>(className: "section-title").ToList().Select(l => l.text), Has.No.Member("Checks"), "no Checks header left");
