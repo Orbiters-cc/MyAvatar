@@ -107,6 +107,18 @@ namespace Orbiters.MyAvatar.Editor.Tests
         }
 
         [Test]
+        public void AStatusNoNoteExplainsSaysItsCause()
+        {
+            var none = new System.Collections.Generic.List<MyAvatar.AccessoryNote>();
+            Assert.AreEqual("Accessories: the status shows a warning; 0 notes, 0 new warnings; cause: script_errors",
+                AccessoryService.DiagnosticsLine(true, none, none, AccessoryService.Cause(new Orbiters.Toolkit.Editor.VRChat.ScriptErrorsException())));
+            Assert.AreEqual("InvalidOperationException", AccessoryService.Cause(new System.InvalidOperationException("Mira's jacket")));
+            var before = new System.Collections.Generic.List<MyAvatar.AccessoryNote>
+                { new MyAvatar.AccessoryNote { text = "Mira's jacket", warning = true, reason = AccessoryNoteReason.ManualSetup } };
+            Assert.AreEqual("Accessories: the status shows a warning; 1 notes, 0 new warnings; cause: manual_setup", AccessoryService.DiagnosticsLine(true, before, none));
+        }
+
+        [Test]
         public void ExplicitWarningReasonsAvoidOtherAndNeverLeakPrivateText()
         {
             var notes = new System.Collections.Generic.List<MyAvatar.AccessoryNote>

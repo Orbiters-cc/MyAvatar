@@ -1,5 +1,13 @@
 # My Avatar
 
+## 0.11.16 — 2026-12-28
+
+- **Choose the hand player's designs on N4N0's card.** Each one shows its picture and its cost (triangles, materials, texture memory,
+  download), and the card says what your choice costs in all before you apply it.
+- Native face tracking no longer says Pawlygon's prefab is missing right after downloading it: it waits for Unity to finish compiling.
+- A warning of the Accessories card reaches Orbiters with its kind of cause, never your items' names.
+- Needs Orbiters Toolkit 0.5.38.
+
 ## 0.11.15 — 2026-12-27
 
 - **Unity no longer freezes for half a minute or more when you click something.** Inspector tabs hidden behind another tab

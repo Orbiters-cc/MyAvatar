@@ -176,7 +176,7 @@ namespace Orbiters.MyAvatar.Editor
             catch (OperationCanceledException) { AccessoryService.Status(avatar, "Cancelled.", false, avatar.accessoryNotes); }
             catch (Exception ex)
             {
-                AccessoryService.Status(avatar, ex.Message, true, avatar.accessoryNotes);
+                AccessoryService.Status(avatar, ex.Message, true, avatar.accessoryNotes, AccessoryService.Cause(ex));
                 // Sent as the exception, without its message (it may name the item).
                 MyAvatarIssueReporter.Reporter.Shown("Accessories: the work stopped with an exception.", exception: ex);
             }
@@ -535,6 +535,7 @@ namespace Orbiters.MyAvatar.Editor
                 foreach (var option in AttachmentHooks.Options(attachment.gameObject)) body.Add(OptionRow(option));
                 LineUpOptions(body);
                 Customize(body, attachment);
+                foreach (var picker in AttachmentHooks.Pickers(attachment.gameObject)) entry.Add(PickerRow(picker));
                 var item = attachment;
                 if (attachment.mode == OrbitersAttachment.AttachMode.Parent)
                     actions.Add(Small("Bone ▾", () => BoneMenu(item)));
@@ -609,7 +610,7 @@ namespace Orbiters.MyAvatar.Editor
                     catch (Exception e)
                     {
                         toggle.SetValueWithoutNotify(option.Current == 1);
-                        AccessoryService.Status(avatar, "Could not change " + option.Label.ToLowerInvariant() + ": " + e.Message, true, avatar.accessoryNotes);
+                        AccessoryService.Status(avatar, "Could not change " + option.Label.ToLowerInvariant() + ": " + e.Message, true, avatar.accessoryNotes, AccessoryService.Cause(e));
                         ReportOption(e);
                         return;
                     }
@@ -637,7 +638,7 @@ namespace Orbiters.MyAvatar.Editor
                         choices.SetIndex(option.Current);
                         chosen = option.Current;
                         Show(chosen);
-                        AccessoryService.Status(avatar, "Could not change " + option.Label.ToLowerInvariant() + ": " + e.Message, true, avatar.accessoryNotes);
+                        AccessoryService.Status(avatar, "Could not change " + option.Label.ToLowerInvariant() + ": " + e.Message, true, avatar.accessoryNotes, AccessoryService.Cause(e));
                         ReportOption(e);
                         return;
                     }
@@ -661,6 +662,24 @@ namespace Orbiters.MyAvatar.Editor
             }
             choices.RegisterCallback<PointerLeaveEvent>(_ => Show(Math.Max(chosen, 0)));
             return group;
+        }
+
+        // A choice of several things the prop can carry (N4N0's hand player designs).
+        private VisualElement PickerRow(AttachmentPicker picker)
+        {
+            AccessoryPicker row = null;
+            return row = new AccessoryPicker(picker, chosen =>
+            {
+                try { picker.Choose(chosen); }
+                catch (Exception e)
+                {
+                    row.Failed();
+                    AccessoryService.Status(avatar, "Could not change " + picker.Label.ToLowerInvariant() + ": " + e.Message, true, avatar.accessoryNotes, AccessoryService.Cause(e));
+                    ReportOption(e);
+                    return;
+                }
+                Schedule();
+            });
         }
 
         private void BoneMenu(OrbitersAttachment attachment)

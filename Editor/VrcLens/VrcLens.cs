@@ -225,7 +225,7 @@ namespace Orbiters.MyAvatar.Editor
             try { await AccessoryService.DropAsync(avatar, paths, (_, __) => { }, CancellationToken.None); }
             catch (Exception ex)
             {
-                AccessoryService.Status(avatar, ex.Message, true, avatar.accessoryNotes);
+                AccessoryService.Status(avatar, ex.Message, true, avatar.accessoryNotes, AccessoryService.Cause(ex));
                 MyAvatarIssueReporter.Reporter.Shown("VRCLens: the work stopped with an exception.", exception: ex);
             }
         }

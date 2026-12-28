@@ -421,7 +421,7 @@ namespace Orbiters.MyAvatar.Editor
                 var root = AccessoryImport.ProjectRoot + "/";
                 job.drop.images.AddRange(job.imageGuids.Select(AssetDatabase.GUIDToAssetPath).Where(p => !string.IsNullOrEmpty(p)).Select(p => root + p)
                     .Where(p => !job.drop.images.Contains(p)).ToList());
-                Status(avatar, job.drop.images.Count > 0 ? null : NothingToPutOn(job.drop), true, notes);
+                Status(avatar, job.drop.images.Count > 0 ? null : NothingToPutOn(job.drop), true, notes, "nothing_to_put_on");
                 // The textures are the drop from here: their result ends it (AccessoriesSection.FollowUp).
                 if (job.drop.images.Count > 0 && job.record != null) job.record.ignored = Ignored(job.drop);
                 if (job.drop.images.Count > 0) outcomes.Add(new Outcome { docs = job.drop.docs, images = job.drop.images, staging = job.drop.staging, record = job.record, textureNote = TextureNote(job.drop) });
@@ -654,10 +654,12 @@ namespace Orbiters.MyAvatar.Editor
             }
         }
 
-        internal static void Status(MyAvatar avatar, string status, bool warning, List<MyAvatar.AccessoryNote> notes)
+        /// <summary>Shows <paramref name="status"/> in the accessories' field. A warning that no note explains gives diagnostics its
+        /// <paramref name="cause"/>: a fixed word or <see cref="Cause"/>, never the shown text.</summary>
+        internal static void Status(MyAvatar avatar, string status, bool warning, List<MyAvatar.AccessoryNote> notes, string cause = null)
         {
             if (!avatar) return;
-            ReportShown(avatar, status, warning, notes);
+            ReportShown(avatar, status, warning, notes, cause);
             avatar.accessoryStatus = status;
             avatar.accessoryWarning = warning;
             avatar.accessoryNotes = notes ?? new List<MyAvatar.AccessoryNote>();
@@ -669,13 +671,17 @@ namespace Orbiters.MyAvatar.Editor
         // its words: statuses and notes start with the item's name, which no masking recognises (a success is not sent at
         // all; failures with an exception are sent where they are caught). A note changed in place (the list passed back)
         // is not told apart from before.
-        private static void ReportShown(MyAvatar avatar, string status, bool warning, List<MyAvatar.AccessoryNote> notes)
+        private static void ReportShown(MyAvatar avatar, string status, bool warning, List<MyAvatar.AccessoryNote> notes, string cause)
         {
-            string line = DiagnosticsForStatusChange(avatar, status, warning, notes);
+            string line = DiagnosticsForStatusChange(avatar, status, warning, notes, cause);
             if (line != null) MyAvatarIssueReporter.Reporter.Shown(line);
         }
 
-        internal static string DiagnosticsForStatusChange(MyAvatar avatar, string status, bool warning, List<MyAvatar.AccessoryNote> notes)
+        /// <summary>What went wrong as one safe word: the exception's type, or that the project's own scripts have errors.</summary>
+        internal static string Cause(Exception error) =>
+            error is Orbiters.Toolkit.Editor.VRChat.ScriptErrorsException ? "script_errors" : error.GetType().Name;
+
+        internal static string DiagnosticsForStatusChange(MyAvatar avatar, string status, bool warning, List<MyAvatar.AccessoryNote> notes, string cause = null)
         {
             var before = new HashSet<MyAvatar.AccessoryNote>();
             var beforeTexts = new HashSet<string>();
@@ -686,19 +692,25 @@ namespace Orbiters.MyAvatar.Editor
                 .Where(n => n != null && n.warning && !before.Contains(n) && !beforeTexts.Contains(n.text ?? "")).ToList();
             bool statusAppeared = warning && !string.IsNullOrEmpty(status) && (status != avatar.accessoryStatus || !avatar.accessoryWarning);
             if (!statusAppeared && appeared.Count == 0) return null;
-            return DiagnosticsLine(statusAppeared, notes, appeared);
+            return DiagnosticsLine(statusAppeared, notes, appeared, cause);
         }
 
         /// <summary>
         /// What diagnostics get of the accessories' warnings: "Accessories: the status shows a warning; 3 notes, 1 new
         /// warning (fit failed)". Kinds only, from the notes' safe reason/flags: never their texts.
         /// </summary>
-        internal static string DiagnosticsLine(bool statusWarning, List<MyAvatar.AccessoryNote> notes, List<MyAvatar.AccessoryNote> appeared)
+        internal static string DiagnosticsLine(bool statusWarning, List<MyAvatar.AccessoryNote> notes, List<MyAvatar.AccessoryNote> appeared, string cause = null)
         {
             string kinds = string.Join(", ", appeared.Select(NoteKind).Distinct());
+            // Nothing new explains the status: its cause, else the warnings it stands for that were already there.
+            if (statusWarning && appeared.Count == 0 && cause == null)
+            {
+                cause = string.Join(", ", (notes ?? new List<MyAvatar.AccessoryNote>()).Where(n => n != null && n.warning).Select(NoteKind).Distinct());
+                if (cause.Length == 0) cause = "not named";
+            }
             return "Accessories: " + (statusWarning ? "the status shows a warning" : "the status is unchanged") + "; " +
                    (notes?.Count ?? 0) + " notes, " + appeared.Count + " new warning" + (appeared.Count == 1 ? "" : "s") +
-                   (kinds.Length > 0 ? " (" + kinds + ")" : "");
+                   (kinds.Length > 0 ? " (" + kinds + ")" : "") + (statusWarning && cause != null ? "; cause: " + cause : "");
         }
 
         internal static string NoteKind(MyAvatar.AccessoryNote note)
@@ -816,7 +828,7 @@ namespace Orbiters.MyAvatar.Editor
                 var outcomes = await Locked(avatar, () => RunAsync(avatar, job, (_, __) => { }, CancellationToken.None));
                 if (outcomes.Count > 0 && avatar) { AccessoryFollowUps.Save(avatar, outcomes); Changed?.Invoke(avatar); }
             }
-            catch (Exception ex) { AccessoryImport.DeleteStaging(job.drop.staging); AccessoryImport.ReleaseCopies(job.batch, job.added); Status(avatar, ex.Message, true, null); }
+            catch (Exception ex) { AccessoryImport.DeleteStaging(job.drop.staging); AccessoryImport.ReleaseCopies(job.batch, job.added); Status(avatar, ex.Message, true, null, Cause(ex)); }
         }
     }
 }
