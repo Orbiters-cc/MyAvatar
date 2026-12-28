@@ -156,8 +156,8 @@ namespace Orbiters.MyAvatar.Editor.FaceTracking
             {
                 string guid = AssetDatabase.FindAssets(report.Standard.Prefab + " t:Prefab", new[] { PackageFolder })
                     .FirstOrDefault(g => System.IO.Path.GetFileNameWithoutExtension(AssetDatabase.GUIDToAssetPath(g)) == report.Standard.Prefab);
-                var prefab = guid != null ? AssetDatabase.LoadAssetAtPath<GameObject>(AssetDatabase.GUIDToAssetPath(guid)) : null;
-                if (prefab != null)
+                var template = guid != null ? TemplateParameters.Of(AssetDatabase.GUIDToAssetPath(guid)) : null;
+                if (template != null)
                 {
                     report.MeasuredTemplate = true;
                     foreach (var (feature, asset) in FaceTrackingFeatureSet.ControllerAssets(root.gameObject))
@@ -165,16 +165,11 @@ namespace Orbiters.MyAvatar.Editor.FaceTracking
                             if (p != null && AvatarParameterBudget.IsSynced(p) && VrcFury.IsGlobalParameter(feature, p.name))
                                 existingSynced.Add(p.name);
                     int bits = 0;
-                    foreach (var group in FaceTrackingFeatureSet.ControllerAssets(prefab).GroupBy(pair => pair.feature))
+                    foreach (var group in template.GroupBy(p => p.feature))
                     {
                         var local = new HashSet<string>(StringComparer.Ordinal);
-                        foreach (var p in group.SelectMany(pair => pair.asset.parameters ?? Array.Empty<VRCExpressionParameters.Parameter>()))
-                        {
-                            if (p == null || string.IsNullOrEmpty(p.name) || !FaceTrackingFeatureSet.Kept(p.name, report.Trackable) ||
-                                !AvatarParameterBudget.IsSynced(p)) continue;
-                            var names = VrcFury.IsGlobalParameter(group.Key, p.name) ? existingSynced : local;
-                            if (names.Add(p.name)) bits += FaceTrackingFeatureSet.SyncedCost(p);
-                        }
+                        foreach (var p in group)
+                            if (FaceTrackingFeatureSet.Kept(p.name, report.Trackable) && (p.global ? existingSynced : local).Add(p.name)) bits += p.bits;
                     }
                     return bits;
                 }

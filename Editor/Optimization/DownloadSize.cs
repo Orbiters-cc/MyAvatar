@@ -619,6 +619,36 @@ namespace Orbiters.MyAvatar.Editor.Optimization
             // Meshes unloaded since leave it.
             if (ShapeCache.Count >= 256)
                 foreach (int gone in ShapeCache.Keys.Where(k => EditorUtility.InstanceIDToObject(k) == null).ToList()) ShapeCache.Remove(gone);
+            foreach (var _ in Sizing(mesh, result)) { }
+            if (EditorUtility.IsPersistent(mesh)) ShapeCache[id] = (mesh.vertexCount, dirty, result);
+            else if (sizes != null) sizes[mesh] = result;
+            return result;
+        }
+
+        /// <summary>
+        /// Sizes the blendshapes of the saved meshes below <paramref name="root"/> not sized yet, one blendshape a step (a
+        /// sculpted body's hundreds take most of a second): <see cref="ShapeBytes"/> then answers at once.
+        /// </summary>
+        internal static IEnumerable<Mesh> SizeShapes(GameObject root)
+        {
+            foreach (var mesh in root.GetComponentsInChildren<Renderer>(true).Select(MeshOptimization.MeshOf).Where(m => m != null && m.blendShapeCount > 0).Distinct().ToList())
+            {
+                if (mesh == null || !EditorUtility.IsPersistent(mesh)) continue;
+                int id = mesh.GetInstanceID(), dirty = EditorUtility.GetDirtyCount(mesh), vertices = mesh.vertexCount;
+                if (ShapeCache.TryGetValue(id, out var known) && known.Vertices == vertices && known.Dirty == dirty && known.Shapes.Count == mesh.blendShapeCount) continue;
+                var result = new Dictionary<string, long>();
+                foreach (var _ in Sizing(mesh, result))
+                {
+                    yield return mesh;
+                    // Gone or changed between two steps: ShapeBytes reads it whole when it is asked.
+                    if (mesh == null || mesh.vertexCount != vertices || EditorUtility.GetDirtyCount(mesh) != dirty) { result = null; break; }
+                }
+                if (result != null) ShapeCache[id] = (vertices, dirty, result);
+            }
+        }
+
+        private static IEnumerable<Mesh> Sizing(Mesh mesh, Dictionary<string, long> result)
+        {
             int n = mesh.vertexCount;
             var dv = new Vector3[n]; var dn = new Vector3[n]; var dt = new Vector3[n];
             for (int shape = 0; shape < mesh.blendShapeCount; shape++)
@@ -633,10 +663,8 @@ namespace Orbiters.MyAvatar.Editor.Optimization
                     bytes += moved * 40 + 64;
                 }
                 result[mesh.GetBlendShapeName(shape)] = bytes;
+                yield return mesh;
             }
-            if (EditorUtility.IsPersistent(mesh)) ShapeCache[id] = (mesh.vertexCount, dirty, result);
-            else if (sizes != null) sizes[mesh] = result;
-            return result;
         }
 
         // ---- Animations and sounds ----

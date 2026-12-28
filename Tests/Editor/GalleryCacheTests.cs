@@ -35,7 +35,34 @@ namespace Orbiters.MyAvatar.Editor.Tests
             if (Directory.Exists(library)) Directory.Delete(library, true);
         }
 
-        [Test] public void APictureKeptOnDiskLoadsAgainOnceItsTextureIsGone()
+        [Test] public void AFileAnotherProgramReadsForAMomentIsStillSaved()
+        {
+            LibraryStore.Commit("held.json", new List<int> { 1 });
+            string path = System.IO.Path.Combine(LibraryStore.Folder, "held.json");
+            // An antivirus reading it: nobody may replace it meanwhile.
+            var reader = new System.IO.FileStream(path, System.IO.FileMode.Open, System.IO.FileAccess.Read, System.IO.FileShare.Read);
+            var released = System.Threading.Tasks.Task.Run(() => { System.Threading.Thread.Sleep(120); reader.Dispose(); });
+
+            LibraryStore.Commit("held.json", new List<int> { 2 });
+
+            released.Wait();
+            Assert.That(LibraryStore.Read<List<int>>("held.json"), Is.EqualTo(new[] { 2 }));
+        }
+
+        [Test] public void AFileHeldForGoodIsSaidAndKeptWhole()
+        {
+            LibraryStore.Commit("held.json", new List<int> { 1 });
+            string path = System.IO.Path.Combine(LibraryStore.Folder, "held.json");
+            using (new System.IO.FileStream(path, System.IO.FileMode.Open, System.IO.FileAccess.Read, System.IO.FileShare.Read))
+            {
+                Assert.Throws<System.IO.IOException>(() => LibraryStore.Commit("held.json", new List<int> { 2 }), "the caller stops before changing the project");
+                Assert.DoesNotThrow(() => LibraryStore.Write("held.json", new List<int> { 3 }), "a cache is let go of");
+            }
+            Assert.That(LibraryStore.Read<List<int>>("held.json"), Is.EqualTo(new[] { 1 }));
+            Assert.That(System.IO.Directory.GetFiles(LibraryStore.Folder, "*.tmp"), Is.Empty, "no temporary file left");
+        }
+
+        [UnityTest] public IEnumerator APictureKeptOnDiskLoadsAgainOnceItsTextureIsGone()
         {
             string url = "http://127.0.0.1:9/picture-" + Guid.NewGuid().ToString("N") + ".png";
             string name;
@@ -47,10 +74,13 @@ namespace Orbiters.MyAvatar.Editor.Tests
             UnityEngine.Object.DestroyImmediate(source);
 
             var first = GalleryImages.LoadAsync(url);
-            Assert.That(first.IsCompleted, Is.True, "read from disk at once");
+            // Read within the frame, or in one of the next ones when this one already read enough.
+            for (int i = 0; i < 100 && !first.IsCompleted; i++) yield return null;
+            Assert.That(first.IsCompleted, Is.True);
             Assert.That(first.Result != null, Is.True);
             UnityEngine.Object.DestroyImmediate(first.Result);
             var second = GalleryImages.LoadAsync(url);
+            for (int i = 0; i < 100 && !second.IsCompleted; i++) yield return null;
             Assert.That(second.IsCompleted && second.Result != null, Is.True, "not the finished load of the texture destroyed since");
             UnityEngine.Object.DestroyImmediate(second.Result);
         }

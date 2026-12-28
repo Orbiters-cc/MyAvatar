@@ -156,20 +156,24 @@ namespace Orbiters.MyAvatar.Editor
                 AddDetail = text => dropDetail = string.Join(" ", new[] { dropDetail, text }.Where(t => !string.IsNullOrEmpty(t))),
             });
             content.Add(accessories);
-            content.Add(new ThumbnailSection(avatar, photoshoot));
-            content.Add(new PosingSection(avatar));
-            content.Add(new AvatarCustomizationSection(avatar));
-            faceTracking = new FaceTrackingSection(avatar) { Notice = faceTrackingNotice };
-            content.Add(faceTracking);
-            content.Add(new GoGoLocoSection(avatar));
-            content.Add(new Expressions.MenuSection(avatar));
-            content.Add(new OptimizationSection(avatar));
-            content.Add(new VrmSection(avatar));
-            content.Add(new Painter.PainterSection(avatar));
+            // The cards below the first screen come over the next frames; face tracking is read first, for its notice above.
+            cards = Orbiters.Toolkit.Editor.ShownContent.FillInSteps(content, new Action[]
+            {
+                () => faceTracking = new FaceTrackingSection(avatar) { Notice = faceTrackingNotice },
+                () => content.Add(new ThumbnailSection(avatar, photoshoot)),
+                () => content.Add(new PosingSection(avatar)),
+                () => content.Add(new AvatarCustomizationSection(avatar)),
+                () => { if (faceTracking != null) content.Add(faceTracking); },
+                () => content.Add(new GoGoLocoSection(avatar)),
+                () => content.Add(new Expressions.MenuSection(avatar)),
+                () => content.Add(new OptimizationSection(avatar)),
+                () => content.Add(new VrmSection(avatar)),
+                () => content.Add(new Painter.PainterSection(avatar)),
 #if MYAVATAR_UNITGIT
-            content.Add(new VersioningSection());
+                () => content.Add(new VersioningSection()),
 #endif
-            content.Add(new ToolsSection(avatar));
+                () => content.Add(new ToolsSection(avatar)),
+            }, "MyAvatar." + avatar.GetInstanceID());
             RefreshResults();
             if (EditorApplication.isPlayingOrWillChangePlaymode || EditorUtility.IsPersistent(avatar))
             { content.SetEnabled(false); root.Add(new OrbitersNoticeElement("Use My Avatar on a scene avatar outside Play Mode.", HelpBoxMessageType.Info)); }
@@ -190,12 +194,14 @@ namespace Orbiters.MyAvatar.Editor
         internal MyAvatar Avatar => avatar;
         internal AccessoriesSection Accessories => accessories;
         private FaceTrackingSection faceTracking;
+        private Orbiters.Toolkit.Editor.StepwiseContent cards;
         internal FaceTrackingSection FaceTracking => faceTracking;
 
         /// <summary>Shows the face tracking card (back from the gallery first), as asked from another tool.</summary>
         internal void RevealFaceTracking()
         {
             if (page != null) CloseGallery();
+            cards?.Finish();
             faceTracking?.Reveal();
         }
         /// <summary>Shown in an Inspector now: its drop field and sections can answer.</summary>
@@ -428,6 +434,8 @@ namespace Orbiters.MyAvatar.Editor
 
         private void PauseButtons()
         {
+            // The cards still to come too: built later, their buttons would work meanwhile.
+            cards?.Finish();
             paused.Clear();
             content.Query<Button>().ForEach(b => { if (b.enabledSelf) { b.SetEnabled(false); paused.Add(b); } });
         }

@@ -36,7 +36,30 @@ namespace Orbiters.MyAvatar.Editor
         internal static List<MaterialAdvice> Inspect(GameObject root, bool fromSnapshot = false)
         {
             var advice = new Dictionary<Material, MaterialAdvice>();
-            if (root == null) return new List<MaterialAdvice>();
+            foreach (var (renderer, mesh, part, material, standard) in Parts(root, fromSnapshot))
+            {
+                bool hidden = Culled(mesh, part, material) && MaterialSides.IsOpen(mesh, part);
+                if (!standard && !hidden) continue;
+                if (!advice.TryGetValue(material, out var entry)) advice[material] = entry = new MaterialAdvice { Material = material };
+                entry.Standard |= standard;
+                entry.HiddenBack |= hidden;
+                entry.Locked = !standard && !MaterialSides.CanShowBackFaces(material);
+                if (!entry.Renderers.Contains(renderer)) entry.Renderers.Add(renderer);
+            }
+            return advice.Values.OrderBy(a => a.Material.name, StringComparer.OrdinalIgnoreCase).ToList();
+        }
+
+        /// <summary>Measures on a worker what <see cref="Inspect"/> measures of the meshes (<see cref="MaterialSides.Measure"/>).</summary>
+        internal static System.Threading.Tasks.Task Measure(GameObject root) =>
+            MaterialSides.Measure(Parts(root, true).Where(p => Culled(p.mesh, p.part, p.material)).Select(p => (p.mesh, p.part)));
+
+        // Only meshes drawn with culling get measured: the large closed body usually shows both sides already.
+        private static bool Culled(Mesh mesh, int part, Material material) => MaterialSides.ShowsBackFaces(material) == false && mesh && part < mesh.subMeshCount;
+
+        // Each mesh part drawn with a material worth a look, and whether that is an opaque Standard one.
+        private static IEnumerable<(Renderer renderer, Mesh mesh, int part, Material material, bool standard)> Parts(GameObject root, bool fromSnapshot)
+        {
+            if (root == null) yield break;
             foreach (var renderer in Renderers(root, fromSnapshot))
             {
                 if (!renderer) continue;
@@ -50,17 +73,9 @@ namespace Orbiters.MyAvatar.Editor
                     // Toon Standard is opaque: transparent or cutout Standard materials (eye lenses, cards with alpha) stay.
                     bool standard = MaterialSides.IsStandard(material) && (!material.HasProperty("_Mode") || material.GetFloat("_Mode") == 0);
                     if (MaterialSides.IsStandard(material) && !standard) continue;
-                    // Only meshes drawn with culling get measured: the large closed body usually shows both sides already.
-                    bool hidden = MaterialSides.ShowsBackFaces(material) == false && mesh && i < mesh.subMeshCount && MaterialSides.IsOpen(mesh, i);
-                    if (!standard && !hidden) continue;
-                    if (!advice.TryGetValue(material, out var entry)) advice[material] = entry = new MaterialAdvice { Material = material };
-                    entry.Standard |= standard;
-                    entry.HiddenBack |= hidden;
-                    entry.Locked = !standard && !MaterialSides.CanShowBackFaces(material);
-                    if (!entry.Renderers.Contains(renderer)) entry.Renderers.Add(renderer);
+                    yield return (renderer, mesh, i, material, standard);
                 }
             }
-            return advice.Values.OrderBy(a => a.Material.name, StringComparer.OrdinalIgnoreCase).ToList();
         }
 
         /// <summary>

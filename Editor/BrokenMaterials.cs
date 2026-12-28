@@ -202,15 +202,36 @@ namespace Orbiters.MyAvatar.Editor
             var from = new System.Text.StringBuilder(Key(found));
             foreach (var entry in found)
                 from.Append('|').Append(EditorUtility.GetDirtyCount(entry.Material)).Append(':').Append(AssetDatabase.GetAssetDependencyHash(entry.AssetPath)).Append(':').Append(ReadOnly(entry.Material));
-            ulong shaders = 17;
-            foreach (var info in ShaderUtil.GetAllShaderInfo())
-                if (info.supported && !info.hasErrors) shaders = unchecked(shaders * 1099511628211UL + (uint)info.name.GetHashCode());
+            if (deletions)
+            {
+                // Which shaders are left, by the asset database alone (none is loaded).
+                deletions = false;
+                string left = string.Join("|", AssetDatabase.FindAssets("t:Shader"));
+                if (shaderAssets != left) { shaderAssets = left; shaders++; }
+            }
             string stamp = from.Append('|').Append(shaders).ToString();
             int id = root.GetInstanceID();
-            if (Planned.TryGetValue(id, out var known) && known.from == stamp) return known.plan;
+            // A shader's errors can also show once it compiles something it had not before, without any import.
+            if (Planned.TryGetValue(id, out var known) && known.from == stamp && known.plan.All(e => ReferenceEquals(e.Target, null) || ShaderCatalog.Usable(e.Target)))
+                return known.plan;
             var plan = Inspect(root, fromSnapshot: true);
             Planned[id] = (stamp, plan);
             return plan;
+        }
+
+        // Counts the changes of the shaders the project has: imported ones, and after deletions those that are left. Listing them all instead
+        // (ShaderUtil.GetAllShaderInfo) loads every shader that is not in memory, each time.
+        private static int shaders;
+        private static bool deletions = true;
+        private static string shaderAssets;
+
+        private sealed class ShaderImports : AssetPostprocessor
+        {
+            private static void OnPostprocessAllAssets(string[] imported, string[] deleted, string[] moved, string[] movedFrom)
+            {
+                if (deleted.Length > 0) deletions = true;
+                if (imported.Any(path => AssetDatabase.GetMainAssetTypeAtPath(path) == typeof(Shader))) { shaders++; deletions = true; }
+            }
         }
 
         private static List<BrokenMaterial> Find(GameObject root, bool fromSnapshot)

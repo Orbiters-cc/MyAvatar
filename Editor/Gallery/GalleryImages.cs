@@ -36,6 +36,10 @@ namespace Orbiters.MyAvatar.Editor.Gallery
         private static readonly LinkedList<string> Recent = new LinkedList<string>();
         private static readonly Dictionary<string, Task<Texture2D>> Loading = new Dictionary<string, Task<Texture2D>>();
         private static long used;
+        // What this editor frame spent reading pictures kept on disk: past a few milliseconds the next ones wait for the next
+        // frame, so that a page of twenty opens at once and fills in.
+        private const double MsPerFrame = 8;
+        private static double spentMs;
         private static string Folder => Path.Combine(LibraryStore.Folder, "Gallery", "Images");
 
         /// <summary>Shows <paramref name="url"/> on <paramref name="image"/> once it is loaded.</summary>
@@ -62,11 +66,19 @@ namespace Orbiters.MyAvatar.Editor.Gallery
         {
             string key = Key(url, face);
             if (Memory.TryGetValue(key, out var known) && known.Texture) { Touch(key); return Task.FromResult(known.Texture); }
-            if (Loading.TryGetValue(key, out var running)) return running;
+            // A finished load whose picture left memory since (trimmed), or that failed, starts again.
+            if (Loading.TryGetValue(key, out var running) && !running.IsCompleted) return running;
             var task = Fetch(url, key, face);
             // A picture kept on disk loads before Fetch returns: it is no longer loading.
-            if (!task.IsCompleted) Loading[key] = task;
+            if (!task.IsCompleted) { Loading[key] = task; Forget(key, task); }
             return task;
+        }
+
+        // Once it ended (Fetch itself still runs while its last lines do); a later load under the same key stays.
+        private static async void Forget(string key, Task<Texture2D> task)
+        {
+            await task;
+            if (Loading.TryGetValue(key, out var loading) && loading == task) Loading.Remove(key);
         }
 
         private static string Key(string url, bool face) => (face ? "face|" : "") + url;
@@ -82,13 +94,20 @@ namespace Orbiters.MyAvatar.Editor.Gallery
                 byte[] bytes = null;
                 var file = new FileInfo(cached);
                 bool fromCache = file.Exists && file.Length <= limit && DateTime.UtcNow - file.LastWriteTimeUtc < TimeSpan.FromDays(7);
+                if (fromCache)
+                {
+                    while (spentMs > MsPerFrame) await Task.Yield();
+                    if (spentMs == 0) NextFrame();
+                }
+                var watch = System.Diagnostics.Stopwatch.StartNew();
                 if (fromCache) bytes = File.ReadAllBytes(cached);
                 else bytes = await Download(url, limit, face);
                 if (bytes == null || !Dimensions(bytes, out int width, out int height) || width > size || height > size) return null;
                 var texture = new Texture2D(2, 2, TextureFormat.RGBA32, true) { hideFlags = HideFlags.HideAndDontSave, filterMode = FilterMode.Trilinear, anisoLevel = 4 };
                 // Shown only: the CPU copy goes once the picture is on the graphics card.
                 if (!texture.LoadImage(bytes, true)) { UnityEngine.Object.DestroyImmediate(texture); return null; }
-                if (!fromCache)
+                if (fromCache) spentMs += watch.Elapsed.TotalMilliseconds;
+                else
                 {
                     try { Directory.CreateDirectory(Folder); File.WriteAllBytes(cached, bytes); }
                     catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException) { }
@@ -104,7 +123,12 @@ namespace Orbiters.MyAvatar.Editor.Gallery
                 return texture;
             }
             catch (Exception) { return null; }
-            finally { if (Loading.TryGetValue(key, out var loading) && loading.IsCompleted) Loading.Remove(key); }
+        }
+
+        private static async void NextFrame()
+        {
+            await Task.Yield();
+            spentMs = 0;
         }
 
         // The picture's bytes, stopped as soon as they go over the limit; redirects are followed by hand, each one checked:

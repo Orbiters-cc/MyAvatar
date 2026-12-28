@@ -122,9 +122,27 @@ namespace Orbiters.MyAvatar.Editor
             return broken = key.Length == 0 ? new List<BrokenMaterial>() : BrokenMaterials.Current(root);
         }
 
+        private System.Threading.Tasks.Task measuring;
+
         private void Refresh()
         {
+            // Nothing is offered or fixed on an avatar something else is working on.
+            if (AvatarWork.Busy(avatar))
+            {
+                pending?.Pause();
+                pending = schedule.Execute(Refresh).StartingIn(400);
+                return;
+            }
             var root = avatar ? TextureOptimization.AvatarRoot(avatar) : null;
+            // The meshes are measured on a worker the first time; the card looks once they are.
+            measuring ??= AvatarMaterials.Measure(root);
+            if (!measuring.IsCompleted)
+            {
+                pending?.Pause();
+                pending = schedule.Execute(Refresh).StartingIn(30);
+                return;
+            }
+            measuring = null;
             var advice = AvatarMaterials.Inspect(root, fromSnapshot: true);
             if (AutoFixOpenSurfaces(advice)) advice = AvatarMaterials.Inspect(root, fromSnapshot: true);
             var broken = Broken(root);
@@ -237,6 +255,7 @@ namespace Orbiters.MyAvatar.Editor
             // Paint the immediate response before the materials are rebuilt and saved.
             schedule.Execute(() =>
             {
+                if (AvatarWork.Busy(avatar)) { Wait(); return; }
                 try
                 {
                     int count = AvatarMaterials.Apply(avatar, targets);
@@ -249,6 +268,15 @@ namespace Orbiters.MyAvatar.Editor
             });
         }
 
+        // Something else (another Inspector, a drop) started on the avatar since this card was drawn: nothing is fixed under it, and
+        // the card comes back with its buttons once the avatar is free (Refresh waits for that).
+        private void Wait()
+        {
+            SetNote("Something else is working on this avatar. Try again when it is done.", false);
+            shown = null;
+            Refresh();
+        }
+
         // The press shows at once (rows dim, the button says so); the shaders change on the next frame.
         private void FixBroken(Button button, List<BrokenMaterial> entries)
         {
@@ -258,6 +286,7 @@ namespace Orbiters.MyAvatar.Editor
             SetNote(entries.Count == 1 ? "Fixing 1 material…" : "Fixing " + entries.Count + " materials…", false);
             schedule.Execute(() =>
             {
+                if (AvatarWork.Busy(avatar)) { Wait(); return; }
                 try
                 {
                     int count = BrokenMaterials.Fix(avatar ? TextureOptimization.AvatarRoot(avatar) : null, avatar, entries);

@@ -1,5 +1,18 @@
 # My Avatar
 
+## 0.11.17 — 2026-12-28
+
+- **Selecting an avatar shows My Avatar at once.** The cards below the first screen come over the next frames, the page keeps its
+  height and your place in it, and what the materials and optimization cards measure no longer holds up Unity.
+- **The first click on an avatar after opening Unity no longer waits for the face tracking template.** It could take several seconds
+  on a slow disk; what the card needs from it is now read once and kept.
+- Avatars with materials whose shader is missing are read three times faster, and are not looked at again for nothing.
+- The gallery's pictures no longer freeze Unity when a page opens, and a picture that failed to load, or was let go of to save memory,
+  comes back when you look at it again.
+- With a VRCFury too old for the avatar checks, they say so and which version to get, instead of "The build stopped".
+- A gallery installation no longer stops because another program (an antivirus) was reading its progress file for a moment.
+- Needs Orbiters Toolkit 0.5.39.
+
 ## 0.11.16 — 2026-12-28
 
 - **Choose the hand player's designs on N4N0's card.** Each one shows its picture and its cost (triangles, materials, texture memory,

@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using Orbiters.Toolkit.Storage;
 using UnityEngine;
 
 namespace Orbiters.MyAvatar.Editor
@@ -28,23 +29,27 @@ namespace Orbiters.MyAvatar.Editor
         /// <summary>Writes a cache: a failure is ignored (the cache is only read again).</summary>
         internal static void Write<T>(string name, T value)
         {
-            try { Commit(name, value); }
+            // Tried once: Unity doesn't wait for a cache.
+            try { Save(name, value, (temp, path) => { if (File.Exists(path)) File.Replace(temp, path, null); else File.Move(temp, path); }); }
             catch (IOException) { }
             catch (UnauthorizedAccessException) { }
         }
 
         /// <summary>
         /// Writes a record that later steps rely on (the gallery's installation journal and ledger): replaced whole, and an
-        /// <see cref="IOException"/> when it could not be saved, so the caller stops before changing the project.
+        /// <see cref="IOException"/> when it could not be saved, so the caller stops before changing the project. A file
+        /// another program holds for a moment is tried again (<see cref="SafePaths.PutInPlace"/>).
         /// </summary>
-        internal static void Commit<T>(string name, T value)
+        internal static void Commit<T>(string name, T value) => Save(name, value, SafePaths.PutInPlace);
+
+        private static void Save<T>(string name, T value, Action<string, string> put)
         {
             string path = Path.Combine(Folder, name), temp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
             try
             {
                 Directory.CreateDirectory(Folder);
                 File.WriteAllText(temp, Newtonsoft.Json.JsonConvert.SerializeObject(value));
-                if (File.Exists(path)) File.Replace(temp, path, null); else File.Move(temp, path);
+                put(temp, path);
             }
             catch (Exception e) when (e is IOException || e is UnauthorizedAccessException)
             {

@@ -152,7 +152,8 @@ namespace Orbiters.MyAvatar.Editor
             }
             else if (report.IsNative) UpdateNativeSettings();
             else UpdateSettings();
-            if (Test != null && report.Ours != null) { Test.Watch(this); Test.Apply(report.Ours); }
+            // Watched while on screen only: the card is made some frames before it is shown, or never shown.
+            if (Test != null && report.Ours != null) { if (panel != null) Test.Watch(this); Test.Apply(report.Ours); }
             ShowTest();
             UpdateNotice();
         }

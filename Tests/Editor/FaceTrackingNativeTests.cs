@@ -570,6 +570,24 @@ namespace Orbiters.MyAvatar.Editor.Tests
         }
 
         [Test]
+        public void TheTemplateIsReadOnceAndGivesTheSameFromDisk()
+        {
+            if (!FaceTrackingDetection.TemplatesInstalled) Assert.Ignore("Adjerry91's templates are not installed");
+            string path = AssetDatabase.FindAssets("t:Prefab", new[] { FaceTrackingDetection.PackageFolder }).Select(AssetDatabase.GUIDToAssetPath)
+                .First(p => TemplateParameters.Of(p).Count > 0);
+            var first = TemplateParameters.Of(path);
+            int reads = TemplateParameters.Reads;
+            TemplateParameters.ForgetSession();
+            var again = TemplateParameters.Of(path);
+            Assert.AreEqual(reads, TemplateParameters.Reads, "kept from the last time, the template itself is not loaded");
+            CollectionAssert.AreEqual(first.Select(e => (e.name, e.bits, e.feature, e.global)), again.Select(e => (e.name, e.bits, e.feature, e.global)));
+            var synced = FaceTrackingFeatureSet.ControllerAssets(AssetDatabase.LoadAssetAtPath<GameObject>(path))
+                .SelectMany(a => a.asset.parameters).Where(p => p != null && !string.IsNullOrEmpty(p.name) && AvatarParameterBudget.IsSynced(p));
+            CollectionAssert.AreEquivalent(synced.Select(p => (p.name, FaceTrackingFeatureSet.SyncedCost(p))), again.Select(e => (e.name, e.bits)));
+            Assert.IsNull(TemplateParameters.Of("Assets/NoSuchTemplate.prefab"));
+        }
+
+        [Test]
         public void LegacyToNativeMigrationListsAndRemovesLegacyPartsCleanlyWithUndo()
         {
             var root = new GameObject("MigratedAvatar"); owned.Add(root);

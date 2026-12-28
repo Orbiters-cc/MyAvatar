@@ -83,7 +83,8 @@ namespace Orbiters.MyAvatar.Editor.Optimization
             /// <summary>The hidden copy being put through the upload's changes, a few of them per editor frame.</summary>
             public Copying Copying;
             /// <summary>The avatar as it is, read over several frames: its surfaces measured, its counts, the animations it read.</summary>
-            public bool Surfaces;
+            public bool Surfaces, Sized;
+            public IEnumerator<Mesh> Sizing;
             public Measured Reading;
             public readonly List<EditorCurveBinding> Bindings = new List<EditorCurveBinding>();
             public readonly List<Action> Ready = new List<Action>();
@@ -222,16 +223,32 @@ namespace Orbiters.MyAvatar.Editor.Optimization
             public bool Linear, Normal;
         }
 
+        // Their JSON is read on a worker right after the reload (a tenth of a second at the first click on the avatar otherwise).
+        private static System.Threading.Tasks.Task<(List<Saved> estimates, List<SavedPlans> plans)> readAhead;
+
+        [InitializeOnLoadMethod]
+        private static void ReadAhead()
+        {
+            string estimates = SessionState.GetString(SessionKey, ""), plans = SessionState.GetString(PlansKey, "");
+            if (estimates.Length == 0 && plans.Length == 0) return;
+            readAhead = System.Threading.Tasks.Task.Run(() => (Read<Saved>(estimates), Read<SavedPlans>(plans)));
+        }
+
+        private static List<T> Read<T>(string json) => Newtonsoft.Json.JsonConvert.DeserializeObject<List<T>>(json) ?? new List<T>();
+
         private static State Restore()
         {
             var restored = new State();
+            // Not read yet, or not readable: read here, which says why.
+            var ahead = readAhead != null && readAhead.Status == System.Threading.Tasks.TaskStatus.RanToCompletion ? readAhead.Result : default;
+            readAhead = null;
             AssemblyReloadEvents.beforeAssemblyReload += Keep;
             try
             {
                 string json = SessionState.GetString(SessionKey, "");
                 SessionState.EraseString(SessionKey);
                 if (string.IsNullOrEmpty(json)) return restored;
-                foreach (var saved in Newtonsoft.Json.JsonConvert.DeserializeObject<List<Saved>>(json) ?? new List<Saved>())
+                foreach (var saved in ahead.estimates ?? Read<Saved>(json))
                 {
                     if (saved?.Result == null || EditorUtility.InstanceIDToObject(saved.Id) == null) continue;
                     if (saved.Done) restored.Done[saved.Id] = (saved.Key, saved.Result);
@@ -244,7 +261,7 @@ namespace Orbiters.MyAvatar.Editor.Optimization
                 string json = SessionState.GetString(PlansKey, "");
                 SessionState.EraseString(PlansKey);
                 if (!string.IsNullOrEmpty(json))
-                    foreach (var saved in Newtonsoft.Json.JsonConvert.DeserializeObject<List<SavedPlans>>(json) ?? new List<SavedPlans>())
+                    foreach (var saved in ahead.plans ?? Read<SavedPlans>(json))
                     {
                         if (saved?.Key == null || saved.Pc == null || saved.Quest == null || EditorUtility.InstanceIDToObject(saved.Id) == null) continue;
                         var pc = saved.Pc.Plan();
@@ -501,6 +518,13 @@ namespace Orbiters.MyAvatar.Editor.Optimization
                         {
                             TextureDensity.MetersPerTexture(job.Avatar, TextureMatching.Slots(job.Avatar));
                             job.Surfaces = true;
+                            return;
+                        }
+                        if (!job.Sized)
+                        {
+                            job.Sizing ??= DownloadSize.SizeShapes(root).GetEnumerator();
+                            var watch = System.Diagnostics.Stopwatch.StartNew();
+                            while (!job.Sized && watch.Elapsed.TotalMilliseconds < MeasureMilliseconds) job.Sized = !job.Sizing.MoveNext();
                             return;
                         }
                         if (job.Reading == null)

@@ -242,12 +242,12 @@ namespace Orbiters.MyAvatar.Editor
             Runs[key] = run;
             try
             {
-                // VRCFury would stop the build with a question a hidden build can't answer: these are the results.
+                // VRCFury would stop the build with a question a hidden build can't answer, or is too old to be run: these are the results.
                 var blockers = HiddenAvatarBuild.Blockers(root);
                 if (blockers.Count > 0)
                 {
                     blockers.Add(new AvatarIssue(IssueLevel.Note, "The other checks wait for these",
-                        "VRCFury stops the build on them with a question only you can answer, so the avatar isn't built: fix them and check again."));
+                        "The avatar can't be built for the checks until then: fix them and check again."));
                     run.Groups = new List<Group> { new Group { Name = "Upload", Issues = blockers } };
                     run.Signature = AvatarSignature.Of(root);
                     return;

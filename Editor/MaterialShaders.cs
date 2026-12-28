@@ -86,12 +86,18 @@ namespace Orbiters.MyAvatar.Editor
 
         private static void Pairs(SerializedProperty array, Action<string, SerializedProperty> read)
         {
-            for (int i = 0; array != null && array.isArray && i < array.arraySize; i++)
+            if (array == null || !array.isArray || array.arraySize == 0) return;
+            // One property walks them all, each pair's first then second: a Poiyomi material saves three thousand values, and
+            // looking each one up by index and name takes several times longer.
+            int count = array.arraySize;
+            var at = array.GetArrayElementAtIndex(0);
+            for (int i = 0; i < count; i++)
             {
-                var pair = array.GetArrayElementAtIndex(i);
-                var first = pair.FindPropertyRelative("first");
-                var second = pair.FindPropertyRelative("second");
-                if (first != null && second != null && !string.IsNullOrEmpty(first.stringValue)) read(first.stringValue, second);
+                if (!at.Next(true)) return;
+                string name = at.stringValue;
+                if (!at.Next(false)) return;
+                if (!string.IsNullOrEmpty(name)) read(name, at);
+                if (!at.Next(false)) return;
             }
         }
 
