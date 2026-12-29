@@ -1,5 +1,13 @@
 # My Avatar
 
+## 0.11.18 — 2026-12-29
+
+- A texture the editor already holds smaller than its optimized copy uploads as it is, as before; the Console says so in a
+  note instead of a warning.
+- An error in a shader made by someone else, which Unity repeats while My Avatar adds a prop, is no longer reported as My
+  Avatar's.
+- Needs Orbiters Toolkit 0.5.40.
+
 ## 0.11.17 — 2026-12-28
 
 - **Selecting an avatar shows My Avatar at once.** The cards below the first screen come over the next frames, the page keeps its

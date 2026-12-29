@@ -268,7 +268,8 @@ namespace Orbiters.MyAvatar.Editor.Optimization
             using (RenderMarker.Auto()) image = Render(change, out why);
             if (image == null)
             {
-                if (Unavailable.Add(Key(change))) Debug.LogWarning("[My Avatar] Optimization: " + change.texture.name + " uploads as it is (" + why + ").");
+                // Handled, as in Creatable: a note, not a warning (which is reported).
+                if (Unavailable.Add(Key(change))) Debug.Log("[My Avatar] Optimization: " + change.texture.name + " uploads as it is (" + why + ").");
                 return null;
             }
             try

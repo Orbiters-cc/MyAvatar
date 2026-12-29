@@ -131,5 +131,32 @@ namespace Orbiters.MyAvatar.Editor.Tests
             finally { Application.logMessageReceived -= Listen; }
             CollectionAssert.IsEmpty(said);
         }
+
+        // Production report (My Avatar 0.11.17): "uploads as it is (the editor holds it at 256 x 64, smaller than its 256 x 128 copy)".
+        [Test]
+        public void ATextureSmallerThanItsCopyIsANoteNotAWarning()
+        {
+            string path = folder + "/Small.png";
+            var image = new Texture2D(256, 64, TextureFormat.RGBA32, false);
+            File.WriteAllBytes(path, image.EncodeToPNG());
+            Object.DestroyImmediate(image);
+            AssetDatabase.ImportAsset(path, ImportAssetOptions.ForceSynchronousImport);
+            // A normal map is read as imported, never from its file.
+            var importer = (TextureImporter)AssetImporter.GetAtPath(path);
+            importer.textureType = TextureImporterType.NormalMap;
+            importer.SaveAndReimport();
+            var change = new TextureOptimization.TexturePlan
+            {
+                texture = AssetDatabase.LoadAssetAtPath<Texture2D>(path), path = path, format = TextureFormat.BC7, width = 256, height = 128, linear = true,
+            };
+            var said = new List<string>();
+            void Listen(string message, string stack, LogType type) { if (message.Contains("uploads as it is")) said.Add(type + ": " + message); }
+            Application.logMessageReceived += Listen;
+            try { Assert.Null(UploadTextures.Copy(change)); }
+            finally { Application.logMessageReceived -= Listen; }
+            Assert.AreEqual(1, said.Count, "said once");
+            StringAssert.StartsWith("Log: ", said[0]);
+            StringAssert.Contains("256 × 64", said[0]);
+        }
     }
 }
