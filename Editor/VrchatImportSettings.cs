@@ -19,9 +19,10 @@ namespace Orbiters.MyAvatar.Editor
     /// EditorOnly object), so its alerts go once these are fixed. Only files in Assets are changed: a package's
     /// files are not the project's to edit.
     /// <para>
-    /// By itself (Orbiters settings: "Fix VRChat's import alerts by itself", on by default) My Avatar fixes them when its
-    /// card looks at an avatar, and when VRChat's SDK panel shows an avatar My Avatar looks after: the panel then has
-    /// nothing to report.
+    /// Looking at an avatar changes nothing: each file is imported again once fixed, a tenth of a second or more a texture.
+    /// By itself (Orbiters settings: "Fix VRChat's import alerts by itself", on by default) My Avatar fixes what its card
+    /// found a few files at a time while Unity is not the active application, and what is left when VRChat's SDK panel shows
+    /// an avatar My Avatar looks after, behind a progress bar that can be cancelled: the panel then has nothing to report.
     /// </para>
     /// </summary>
     internal static class VrchatImportSettings
@@ -39,6 +40,14 @@ namespace Orbiters.MyAvatar.Editor
             public int Count => ReadWrite.Union(BlendShapeNormals).Count() + StreamingMips.Count;
             public bool Empty => Count == 0;
             public string Key => string.Join("|", ReadWrite) + "#" + string.Join("|", BlendShapeNormals) + "#" + string.Join("|", StreamingMips);
+
+            /// <summary>Takes in what another plan lists.</summary>
+            public void Add(Plan other)
+            {
+                ReadWrite.AddRange(other.ReadWrite.Except(ReadWrite).ToList());
+                BlendShapeNormals.AddRange(other.BlendShapeNormals.Except(BlendShapeNormals).ToList());
+                StreamingMips.AddRange(other.StreamingMips.Except(StreamingMips).ToList());
+            }
 
             /// <summary>What it changes, in a sentence: "Read/Write on 2 models, …".</summary>
             public string Describe()
@@ -60,7 +69,12 @@ namespace Orbiters.MyAvatar.Editor
         // Files a fix was tried on this session: one that didn't take (a locked file) is not tried again and again, also
         // after a script reload.
         private static readonly SessionSet Tried = new SessionSet("Orbiters.MyAvatar.ImportSettings.Tried");
-        // Per avatar (instance id): what was fixed by itself this session, for its card to say.
+        // Avatars (instance ids) whose progress bar was cancelled: left to their card's Fix button for the session.
+        private static readonly SessionSet Declined = new SessionSet("Orbiters.MyAvatar.ImportSettings.Declined");
+        // Avatars (instance ids) whose card found files to fix, until they are; also after a script reload.
+        internal const string WaitingKey = "Orbiters.MyAvatar.ImportSettings.Waiting";
+        // Per avatar (instance id): what was fixed this session, and its card's words for it.
+        private static readonly Dictionary<int, Plan> FixedFiles = new Dictionary<int, Plan>();
         internal static readonly Dictionary<int, string> FixedNotes = new Dictionary<int, string>();
         internal static event Action<int> Fixed;
 
@@ -71,7 +85,7 @@ namespace Orbiters.MyAvatar.Editor
             {
                 Key = Feature, Product = "My Avatar", Label = "Fix VRChat's import alerts by itself",
                 Description = "VRChat's SDK panel asks models to be imported with Read/Write and legacy blendshape normals, and mipmapped textures to " +
-                              "stream their mip maps. My Avatar changes those import settings as soon as it finds them, so the panel has nothing to report. " +
+                              "stream their mip maps. My Avatar changes those import settings while you are in another application, or when the panel opens, so it has nothing to report. " +
                               "Switch it off to be asked first.",
                 Stage = FeatureStage.Stable, Default = true,
             });
@@ -134,12 +148,13 @@ namespace Orbiters.MyAvatar.Editor
         {
             var done = new Plan();
             if (plan == null || plan.Empty) return done;
+            var tried = new List<string>();
             AssetDatabase.StartAssetEditing();
             try
             {
                 foreach (string path in plan.ReadWrite.Union(plan.BlendShapeNormals))
                 {
-                    Tried.Add(path);
+                    tried.Add(path);
                     if (!(AssetImporter.GetAtPath(path) is ModelImporter importer)) continue;
                     if (!importer.isReadable) { importer.isReadable = true; done.ReadWrite.Add(path); }
                     if (importer.importBlendShapeNormals == ModelImporterNormals.Calculate && LegacyBlendShapeNormals != null &&
@@ -152,7 +167,7 @@ namespace Orbiters.MyAvatar.Editor
                 }
                 foreach (string path in plan.StreamingMips)
                 {
-                    Tried.Add(path);
+                    tried.Add(path);
                     if (!(AssetImporter.GetAtPath(path) is TextureImporter importer) || importer.streamingMipmaps) continue;
                     importer.streamingMipmaps = true;
                     importer.streamingMipmapsPriority = 0;
@@ -160,38 +175,154 @@ namespace Orbiters.MyAvatar.Editor
                     done.StreamingMips.Add(path);
                 }
             }
-            finally { AssetDatabase.StopAssetEditing(); }
+            finally
+            {
+                AssetDatabase.StopAssetEditing();
+                foreach (string path in tried) Tried.Add(path);
+            }
             return done;
         }
 
         /// <summary>
-        /// Fixes what the avatar's files lack by themselves (when the feature is on), once per file and session; records
-        /// what changed for the avatar's card. Returns what changed.
+        /// Takes the next files to import together out of <paramref name="plan"/>: one model, or textures of about
+        /// <paramref name="textures"/> 2K images' pixels (one at least; a small one counts as 1K).
         /// </summary>
-        internal static Plan AutoFix(MyAvatar avatar, GameObject root) => AutoFix(avatar, root, out _);
-
-        /// <summary><paramref name="inspected"/>: what Inspect finds now when nothing was fixed (the files are as they were), else null.</summary>
-        internal static Plan AutoFix(MyAvatar avatar, GameObject root, out Plan inspected)
+        private static Plan Take(Plan plan, int textures)
         {
-            inspected = null;
-            var none = new Plan();
-            if (!avatar || root == null || !OrbitersFeatures.IsEnabled(Feature) || EditorApplication.isPlayingOrWillChangePlaymode ||
-                EditorApplication.isCompiling || EditorApplication.isUpdating || EditorUtility.IsPersistent(root)) return none;
-            var plan = Inspect(root);
-            if (plan.Empty) { inspected = plan; return none; }
-            plan.ReadWrite.RemoveAll(Tried.Contains); plan.BlendShapeNormals.RemoveAll(Tried.Contains); plan.StreamingMips.RemoveAll(Tried.Contains);
-            if (plan.Empty) return none;
-            var done = Fix(plan);
-            if (done.Empty) return done;
-            string note = "VRChat's SDK asked for " + done.Describe() + ": fixed in their import settings.";
-            FixedNotes[avatar.GetInstanceID()] = note;
-            Debug.Log("[My Avatar] " + root.name + ": " + note);
-            Fixed?.Invoke(avatar.GetInstanceID());
+            var next = new Plan();
+            string model = plan.ReadWrite.Concat(plan.BlendShapeNormals).FirstOrDefault();
+            if (model != null)
+            {
+                if (plan.ReadWrite.Remove(model)) next.ReadWrite.Add(model);
+                if (plan.BlendShapeNormals.Remove(model)) next.BlendShapeNormals.Add(model);
+                return next;
+            }
+            long left = textures * 2048L * 2048L;
+            int count = 0;
+            for (; count < plan.StreamingMips.Count; count++)
+            {
+                int width = 0, height = 0;
+                if (AssetImporter.GetAtPath(plan.StreamingMips[count]) is TextureImporter importer) importer.GetSourceTextureWidthAndHeight(out width, out height);
+                left -= Math.Max((long)width * height, 1024L * 1024L);
+                if (left < 0 && count > 0) break;
+            }
+            next.StreamingMips.AddRange(plan.StreamingMips.Take(count));
+            plan.StreamingMips.RemoveRange(0, count);
+            return next;
+        }
+
+        /// <summary>
+        /// Fixes what <paramref name="plan"/> lists behind a progress bar, a few files at a time. Cancelled, the rest is left to
+        /// the avatar's card for the session. Returns what changed. <paramref name="cancelled"/>: asked before each of them with
+        /// the files done and all of them (null: the progress bar).
+        /// </summary>
+        internal static Plan FixShown(MyAvatar avatar, Plan plan, Func<int, int, bool> cancelled = null)
+        {
+            cancelled ??= (at, of) => EditorUtility.DisplayCancelableProgressBar("My Avatar",
+                "Changing the import settings VRChat asks for (" + at + " of " + of + (of == 1 ? " file" : " files") + ")…", (float)at / of);
+            var done = new Plan();
+            int count = plan.Count;
+            try
+            {
+                while (!plan.Empty)
+                {
+                    if (cancelled(count - plan.Count, count))
+                    {
+                        Declined.Add(avatar.GetInstanceID());
+                        // Its card no longer says that they are fixed by themselves.
+                        Fixed?.Invoke(avatar.GetInstanceID());
+                        break;
+                    }
+                    done.Add(Fix(Take(plan, ShownTextures)));
+                }
+            }
+            finally { EditorUtility.ClearProgressBar(); }
             return done;
         }
 
-        // The avatar VRChat's SDK panel shows, looked at every few seconds: one My Avatar looks after is fixed before the
-        // panel lists its alerts (it checks them again as it draws).
+        // Textures of 2K imported together: about half a second in the background (somebody coming back to Unity waits for one
+        // lot at most), a second behind the progress bar.
+        private const int BackgroundTextures = 4, ShownTextures = 8;
+
+        /// <summary>
+        /// Whether the files <paramref name="plan"/> lists will be fixed by themselves: the feature is on, nobody cancelled it
+        /// for this avatar, and one of them was not tried yet. The avatar then waits for Unity to be in the background.
+        /// </summary>
+        internal static bool Await(MyAvatar avatar, Plan plan)
+        {
+            if (!ByItself(avatar) || Untried(plan).Empty) return false;
+            var waiting = Waiting;
+            if (!waiting.Contains(avatar.GetInstanceID())) Waiting = waiting.Append(avatar.GetInstanceID()).ToArray();
+            return true;
+        }
+
+        private static int[] Waiting
+        {
+            get => SessionState.GetIntArray(WaitingKey, Array.Empty<int>());
+            set => SessionState.SetIntArray(WaitingKey, value);
+        }
+
+        private static bool ByItself(MyAvatar avatar) =>
+            avatar && OrbitersFeatures.IsEnabled(Feature) && !EditorUtility.IsPersistent(avatar) && !Declined.Contains(avatar.GetInstanceID());
+
+        private static Plan Untried(Plan plan)
+        {
+            var left = new Plan();
+            left.ReadWrite.AddRange(plan.ReadWrite.Where(p => !Tried.Contains(p)));
+            left.BlendShapeNormals.AddRange(plan.BlendShapeNormals.Where(p => !Tried.Contains(p)));
+            left.StreamingMips.AddRange(plan.StreamingMips.Where(p => !Tried.Contains(p)));
+            return left;
+        }
+
+        // What was fixed by itself, for the avatar's card and the console.
+        private static void Say(MyAvatar avatar, GameObject root)
+        {
+            if (!FixedFiles.TryGetValue(avatar.GetInstanceID(), out var files)) return;
+            string note = "VRChat's SDK asked for " + files.Describe() + ": fixed in their import settings.";
+            if (FixedNotes.TryGetValue(avatar.GetInstanceID(), out string said) && said == note) return;
+            FixedNotes[avatar.GetInstanceID()] = note;
+            Debug.Log("[My Avatar] " + root.name + ": " + note);
+            Fixed?.Invoke(avatar.GetInstanceID());
+        }
+
+        private static void Record(MyAvatar avatar, Plan done)
+        {
+            if (done.Empty) return;
+            if (!FixedFiles.TryGetValue(avatar.GetInstanceID(), out var files)) FixedFiles[avatar.GetInstanceID()] = files = new Plan();
+            files.Add(done);
+        }
+
+        // Since when Unity has not been the active application, and how long it must have been before files are imported.
+        private static double? awaySince;
+        private const double Settled = 3;
+
+        /// <summary>
+        /// Fixes the next few files of an avatar waiting for it once Unity has been in the background for a while; true when
+        /// there may be more. The files are looked at anew each time: what changed meanwhile, a file, a setting or the avatar
+        /// gone, counts.
+        /// </summary>
+        internal static bool FixInBackground(double now, bool active)
+        {
+            if (active) { awaySince = null; return false; }
+            awaySince ??= now;
+            if (now - awaySince.Value < Settled || !OrbitersFeatures.IsEnabled(Feature)) return false;
+            foreach (int id in Waiting)
+            {
+                var avatar = EditorUtility.InstanceIDToObject(id) as MyAvatar;
+                if (ByItself(avatar))
+                {
+                    var root = TextureOptimization.AvatarRoot(avatar);
+                    var plan = Untried(Inspect(root));
+                    if (!plan.Empty) { Record(avatar, Fix(Take(plan, BackgroundTextures))); return true; }
+                    Say(avatar, root);
+                }
+                Waiting = Waiting.Where(w => w != id).ToArray();
+            }
+            return false;
+        }
+
+        // Unity's place among the applications, and the avatar VRChat's SDK panel shows, looked at every few seconds: one My
+        // Avatar looks after is fixed before the panel lists its alerts (it checks them again as it draws).
         private static double nextWatch;
         // The avatar last looked at, when, and whether the editor reported a change since (Toolkit's change bus): an avatar
         // found fine is looked at again after a change, or after LookAgain seconds for changes nothing reported (a script
@@ -211,10 +342,19 @@ namespace Orbiters.MyAvatar.Editor
                 listening = true;
                 Orbiters.Toolkit.Editor.EditorChangeBus.Changed += changes => changedSince = true;
             }
+            if (EditorApplication.isPlayingOrWillChangePlaymode || EditorApplication.isCompiling || EditorApplication.isUpdating) return;
             try
             {
-                if (VRCSdkControlPanel.window == null || !OrbitersFeatures.IsEnabled(Feature) ||
-                    !VRCSdkControlPanel.TryGetBuilder<IVRCSdkAvatarBuilderApi>(out var builder) || builder == null) return;
+                IVRCSdkAvatarBuilderApi builder = null;
+                bool panel = VRCSdkControlPanel.window != null && VRCSdkControlPanel.TryGetBuilder(out builder) && builder != null;
+                // Never while the SDK builds or uploads.
+                if (panel && (builder.BuildState == SdkBuildState.Building || builder.UploadState == SdkUploadState.Uploading)) return;
+                // A batch mode editor is never the active application.
+                bool active = Application.isBatchMode || UnityEditorInternal.InternalEditorUtility.isApplicationActive;
+                // A moment between two lots: Unity notices that somebody came back.
+                if (FixInBackground(now, active)) nextWatch = EditorApplication.timeSinceStartup + .2;
+                // Hidden behind another tab, the panel shows nothing.
+                if (!active || !panel || VRCSdkControlPanel.window.rootVisualElement.panel == null || !OrbitersFeatures.IsEnabled(Feature)) return;
                 var selected = Orbiters.Toolkit.Editor.VRChat.VrcSdkAvatarBuilder.Selected(builder);
                 if (selected == null) return;
                 var avatar = selected.GetComponentInChildren<MyAvatar>(true);
@@ -222,7 +362,11 @@ namespace Orbiters.MyAvatar.Editor
                 Orbiters.Toolkit.Editor.EditorChangeBus.Flush();
                 if (!changedSince && lookedAt == avatar.GetInstanceID() && now - lookedWhen < LookAgain) return;
                 changedSince = false; lookedAt = avatar.GetInstanceID(); lookedWhen = now;
-                AutoFix(avatar, selected);
+                if (!ByItself(avatar)) return;
+                var plan = Untried(Inspect(selected));
+                if (plan.Empty) return;
+                Record(avatar, FixShown(avatar, plan));
+                Say(avatar, selected);
             }
             catch (Exception)
             {

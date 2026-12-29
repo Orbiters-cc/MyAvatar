@@ -7,8 +7,9 @@ using UnityEngine.UIElements;
 namespace Orbiters.MyAvatar.Editor
 {
     // The import settings VRChat's SDK panel asks of the avatar's files (VrchatImportSettings), folded under Materials.
-    // They are fixed by themselves unless the user asked to be asked first (Orbiters settings); the card then says what
-    // changed. Hidden when there is nothing to say.
+    // Looking at them changes nothing. They are fixed by themselves later (Unity in the background, VRChat's panel opened)
+    // unless the user asked to be asked first (Orbiters settings); the card then says what changed. Hidden when there is
+    // nothing to say.
     internal sealed class ImportSettingsSection : VisualElement
     {
         // Per avatar: whether the user opened the card (it stays closed after a fix by itself: the chip says it).
@@ -88,19 +89,18 @@ namespace Orbiters.MyAvatar.Editor
         {
             var root = avatar ? TextureOptimization.AvatarRoot(avatar) : null;
             if (root == null) { style.display = DisplayStyle.None; return; }
-            // Looked at once when there was nothing to fix (most of the time), again after a fix.
-            VrchatImportSettings.AutoFix(avatar, root, out var inspected);
-            plan = inspected ?? VrchatImportSettings.Inspect(root);
+            plan = VrchatImportSettings.Inspect(root);
             VrchatImportSettings.FixedNotes.TryGetValue(avatar.GetInstanceID(), out string fixedNote);
             bool auto = OrbitersFeatures.IsEnabled(VrchatImportSettings.Feature);
-            bool todo = !plan.Empty;
+            bool todo = !plan.Empty, later = todo && VrchatImportSettings.Await(avatar, plan);
             style.display = todo || fixedNote != null || plan.Elsewhere.Count > 0 ? DisplayStyle.Flex : DisplayStyle.None;
             chip.text = todo ? plan.Count + " to fix" : fixedNote != null ? "Fixed" : plan.Elsewhere.Count > 0 ? plan.Elsewhere.Count + " in packages" : "";
             chip.style.display = chip.text.Length > 0 ? DisplayStyle.Flex : DisplayStyle.None;
             chip.EnableInClassList("materials-card__chip--todo", todo);
-            note.text = todo ? "VRChat's SDK panel asks for " + plan.Describe() + " before an upload." : fixedNote ?? "";
+            note.text = todo ? "VRChat's SDK panel asks for " + plan.Describe() + " before an upload." +
+                (later ? " My Avatar changes this by itself while you are in another application, or when that panel opens." : "") : fixedNote ?? "";
             note.style.display = note.text.Length > 0 ? DisplayStyle.Flex : DisplayStyle.None;
-            askFirst.style.display = !todo && fixedNote != null && auto ? DisplayStyle.Flex : DisplayStyle.None;
+            askFirst.style.display = later || !todo && fixedNote != null && auto ? DisplayStyle.Flex : DisplayStyle.None;
             fix.parent.style.display = todo ? DisplayStyle.Flex : DisplayStyle.None;
             detail.text = plan.Elsewhere.Count > 0
                 ? plan.Elsewhere.Count + (plan.Elsewhere.Count == 1 ? " file comes" : " files come") + " from a package and stays as it is: VRChat's panel can still list it."
@@ -117,7 +117,7 @@ namespace Orbiters.MyAvatar.Editor
             pending?.Pause();
             pending = schedule.Execute(() =>
             {
-                var done = VrchatImportSettings.Fix(plan);
+                var done = VrchatImportSettings.FixShown(avatar, plan);
                 if (!done.Empty && avatar) VrchatImportSettings.FixedNotes[avatar.GetInstanceID()] = "Fixed: " + done.Describe() + ".";
                 fix.SetEnabled(true);
                 Refresh();

@@ -1,4 +1,5 @@
 using System;
+using System.Collections;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -9,6 +10,8 @@ using UnityEditor;
 using UnityEditor.SceneManagement;
 using UnityEngine;
 using UnityEngine.SceneManagement;
+using UnityEngine.TestTools;
+using UnityEngine.UIElements;
 
 namespace Orbiters.MyAvatar.Editor.Tests
 {
@@ -21,6 +24,9 @@ namespace Orbiters.MyAvatar.Editor.Tests
         private Scene scene;
         private string folder;
         private readonly List<UnityEngine.Object> owned = new List<UnityEngine.Object>();
+        private int[] waiting;
+        private Orbiters.Toolkit.Editor.OrbitersFeature feature;
+        private string choice;
 
         [SetUp]
         public void SetUp()
@@ -28,11 +34,20 @@ namespace Orbiters.MyAvatar.Editor.Tests
             scene = EditorSceneManager.NewPreviewScene();
             folder = "Assets/Orbiters/MyAvatar/ImportTest-" + Guid.NewGuid().ToString("N");
             TextureImport.EnsureFolder(folder);
+            // The project's own avatars wait meanwhile.
+            waiting = SessionState.GetIntArray(VrchatImportSettings.WaitingKey, Array.Empty<int>());
+            SessionState.SetIntArray(VrchatImportSettings.WaitingKey, Array.Empty<int>());
+            // On, as by default, whatever is chosen here: the choice is read from a key nobody has, and stays as it is.
+            feature = Orbiters.Toolkit.Editor.OrbitersFeatures.Find(VrchatImportSettings.Feature);
+            choice = feature.PrefKey;
+            feature.PrefKey = "Orbiters.MyAvatar.Tests.NoChoice";
         }
 
         [TearDown]
         public void TearDown()
         {
+            SessionState.SetIntArray(VrchatImportSettings.WaitingKey, waiting);
+            feature.PrefKey = choice;
             foreach (var value in owned) if (value) UnityEngine.Object.DestroyImmediate(value);
             owned.Clear();
             AssetDatabase.DeleteAsset(folder);
@@ -74,6 +89,102 @@ namespace Orbiters.MyAvatar.Editor.Tests
             Assert.That(SdkScan(root, "ScanMeshesForDisabledMeshReadWriteSetting"), Is.Zero, "the SDK has nothing to report");
             Assert.That(SdkScan(root, "ScanMeshesForIncorrectBlendShapeNormalsSetting"), Is.Zero);
             Assert.That(VrchatImportSettings.Fix(VrchatImportSettings.Inspect(root)).Empty, Is.True, "a second fix changes nothing");
+        }
+
+        // The freeze at the first click on a new avatar: the card says what is to be fixed, and nothing is imported.
+        [UnityTest]
+        public IEnumerator SelectingAnAvatarImportsAndWritesNothing()
+        {
+            var (root, _) = Avatar(EditorSceneManager.GetActiveScene(), Model("Body"), Texture("Skin", mips: true));
+            var before = Files();
+            Imports.Paths.Clear();
+            var inspector = (EditorWindow)Own(ScriptableObject.CreateInstance(typeof(UnityEditor.Editor).Assembly.GetType("UnityEditor.InspectorWindow")));
+            const BindingFlags members = BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public;
+            var showMode = typeof(EditorWindow).Assembly.GetType("UnityEditor.ShowMode");
+            inspector.position = new Rect(-32000, -32000, 430, 1600);
+            typeof(EditorWindow).GetMethod("ShowPopupWithMode", members, null, new[] { showMode, typeof(bool) }, null)
+                .Invoke(inspector, new[] { Enum.Parse(showMode, "PopupMenu"), (object)false });
+            var selected = Selection.objects;
+            try
+            {
+                Selection.activeGameObject = root;
+                // Also past what the card and the watch of VRChat's panel look at a little later.
+                string chip = null;
+                for (double until = EditorApplication.timeSinceStartup + 5; EditorApplication.timeSinceStartup < until;)
+                {
+                    typeof(EditorWindow).GetMethod("RepaintImmediately", members).Invoke(inspector, null);
+                    chip = inspector.rootVisualElement.Q<ImportSettingsSection>()?.Q<Label>(className: "optimize-card__chip")?.text ?? chip;
+                    yield return null;
+                }
+                Assert.That(Imports.Paths, Is.Empty, "nothing is imported");
+                Assert.That(Files(), Is.EqualTo(before), "no file changes");
+                Assert.That(chip, Is.EqualTo("2 to fix"), "the card found them");
+            }
+            finally { Selection.objects = selected; inspector.Close(); }
+        }
+
+        // In the background a few files at a time, the import settings end up as the Fix button's; somebody back at Unity
+        // waits for no more than the lot under way.
+        [Test]
+        public void InTheBackgroundTheFilesAreFixedAFewAtATime()
+        {
+            string model = Model("Body"), skin = Texture("Skin", mips: true), model2 = Model("Body2"), skin2 = Texture("Skin2", mips: true);
+            var (root, avatar) = Avatar(scene, model, skin);
+            VrchatImportSettings.Fix(VrchatImportSettings.Inspect(Avatar(scene, model2, skin2).root));
+            Assert.That(VrchatImportSettings.Await(avatar, VrchatImportSettings.Inspect(root)), Is.True);
+
+            Assert.That(VrchatImportSettings.FixInBackground(100, active: false), Is.False, "just left");
+            Assert.That(VrchatImportSettings.FixInBackground(110, active: false), Is.True);
+            var left = VrchatImportSettings.Inspect(root);
+            Assert.That(left.ReadWrite.Concat(left.BlendShapeNormals), Is.Empty, "the model first");
+            Assert.That(left.StreamingMips, Is.EqualTo(new[] { skin }), "the texture with the next lot");
+            Assert.That(VrchatImportSettings.FixInBackground(111, active: true), Is.False);
+            Assert.That(VrchatImportSettings.FixInBackground(112, active: false), Is.False, "back at Unity a moment ago");
+            Assert.That(VrchatImportSettings.Inspect(root).StreamingMips, Is.EqualTo(new[] { skin }));
+            Assert.That(VrchatImportSettings.FixInBackground(120, active: false), Is.True);
+            Assert.That(VrchatImportSettings.FixInBackground(121, active: false), Is.False, "nothing left");
+
+            Assert.That(VrchatImportSettings.Inspect(root).Empty, Is.True);
+            Assert.That(Settings(model), Is.EqualTo(Settings(model2)));
+            Assert.That(Settings(skin), Is.EqualTo(Settings(skin2)));
+            Assert.That(VrchatImportSettings.FixedNotes[avatar.GetInstanceID()], Is.EqualTo("VRChat's SDK asked for Read/Write on 1 model, " +
+                "legacy blendshape normals on 1 model, streaming mip maps on 1 texture: fixed in their import settings."));
+        }
+
+        [Test]
+        public void ACancelledFixStopsAndIsLeftToTheButton()
+        {
+            string model = Model("Body"), skin = Texture("Skin", mips: true);
+            var (root, avatar) = Avatar(scene, model, skin);
+            var done = VrchatImportSettings.FixShown(avatar, VrchatImportSettings.Inspect(root), (at, of) => at > 0);
+            Assert.That(done.ReadWrite, Is.EqualTo(new[] { model }));
+            Assert.That(done.StreamingMips, Is.Empty);
+            var left = VrchatImportSettings.Inspect(root);
+            Assert.That(left.StreamingMips, Is.EqualTo(new[] { skin }));
+            Assert.That(VrchatImportSettings.Await(avatar, left), Is.False, "not by itself after a cancel");
+            Assert.That(VrchatImportSettings.FixShown(avatar, left, (at, of) => false).StreamingMips, Is.EqualTo(new[] { skin }));
+            Assert.That(VrchatImportSettings.Inspect(root).Empty, Is.True);
+        }
+
+        private sealed class Imports : AssetPostprocessor
+        {
+            internal static readonly List<string> Paths = new List<string>();
+            private static void OnPostprocessAllAssets(string[] imported, string[] deleted, string[] moved, string[] movedFrom) => Paths.AddRange(imported);
+        }
+
+        private Dictionary<string, string> Files() => Directory.GetFiles(folder).ToDictionary(f => f, f => File.GetLastWriteTimeUtc(f).Ticks + ":" + Hash128.Compute(File.ReadAllBytes(f)));
+
+        // A file's import settings, its own GUID aside.
+        private static string Settings(string path) => string.Join("\n", File.ReadAllLines(path + ".meta").Where(l => !l.StartsWith("guid:")));
+
+        private (GameObject root, MyAvatar avatar) Avatar(Scene place, string model, string texture)
+        {
+            var root = Own(new GameObject("Avatar"));
+            SceneManager.MoveGameObjectToScene(root, place);
+            var skinned = new GameObject("Body").AddComponent<SkinnedMeshRenderer>(); skinned.transform.SetParent(root.transform, false);
+            skinned.sharedMesh = AssetDatabase.LoadAllAssetsAtPath(model).OfType<Mesh>().Single();
+            skinned.sharedMaterial = Material(texture);
+            return (root, root.AddComponent<MyAvatar>());
         }
 
         // How many meshes under root one of the SDK's own scans finds (they are private: read through reflection).
