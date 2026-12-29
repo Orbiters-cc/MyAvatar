@@ -10,14 +10,15 @@ using UnityEngine.SceneManagement;
 namespace Orbiters.MyAvatar.Editor.Tests
 {
     // The one-click setups' downloads (GoGoLoco, face tracking) once accepted: every avatar asked for is set up when the
-    // packages are in, also after a script reload; a download that never arrives is given up on and said to the section.
+    // packages are in, also after a script reload; one that takes too long is said to the section, once and with the
+    // reason, and still finishes when the packages arrive.
     // Nothing is downloaded: the test plays the packages arriving. Also: the scene objects MCP tools name, the drop's Undo
     // step, copies of textures, and why a ZIP was not opened.
     public sealed class PackageSetupTests
     {
         private Scene scene;
         private string key;
-        private bool imported;
+        private bool imported, errors;
         private PackageSetup setup;
         private readonly List<string> finished = new List<string>();
         private readonly List<UnityEngine.Object> owned = new List<UnityEngine.Object>();
@@ -27,7 +28,7 @@ namespace Orbiters.MyAvatar.Editor.Tests
         {
             scene = EditorSceneManager.NewPreviewScene();
             key = "Test" + Guid.NewGuid().ToString("N");
-            imported = false;
+            imported = errors = false;
             finished.Clear();
         }
 
@@ -48,7 +49,8 @@ namespace Orbiters.MyAvatar.Editor.Tests
             return root.AddComponent<MyAvatar>();
         }
 
-        private PackageSetup Setup() => new PackageSetup(key, "the test", "the test packages", () => imported, root => { finished.Add(root.name); return null; });
+        private PackageSetup Setup() => new PackageSetup(key, "the test", "the test packages", () => imported, root => { finished.Add(root.name); return null; },
+            () => "This project has none.") { ScriptErrors = () => errors };
 
         [Test]
         public void EveryAvatarAskedForIsSetUpOnceThePackagesAreIn()
@@ -84,7 +86,7 @@ namespace Orbiters.MyAvatar.Editor.Tests
         }
 
         [Test]
-        public void ADownloadThatNeverArrivesIsGivenUpOnAndSaid()
+        public void ADownloadThatTakesTooLongIsSaidAndStillFinishesOnceItArrives()
         {
             var a = Avatar("A");
             setup = Setup();
@@ -97,10 +99,51 @@ namespace Orbiters.MyAvatar.Editor.Tests
 
             Assert.That(setup.Waiting(a), Is.False);
             CollectionAssert.AreEqual(new[] { a.GetInstanceID() }, told, "the avatar's section hears of it");
-            StringAssert.Contains("was not set up", setup.TakeNote(a));
+            StringAssert.Contains("This project has none.", setup.TakeNote(a), "with the reason");
+            setup.TryFinish(EditorApplication.timeSinceStartup + PackageSetup.PendingTimeout * 3);
+            Assert.That(setup.TakeNote(a), Is.Null, "said once");
+            // Also after a script reload in between.
+            setup = Setup();
+            setup.Resume();
+            Assert.That(setup.Waiting(a), Is.False, "still told");
             imported = true;
             setup.TryFinish(EditorApplication.timeSinceStartup);
-            Assert.That(finished, Is.Empty, "a later install sets nothing up unasked");
+            CollectionAssert.AreEqual(new[] { "A" }, finished, "the note said it goes on by itself");
+            StringAssert.Contains("is on A", setup.TakeNote(a));
+        }
+
+        [Test]
+        public void AnAvatarSetUpAnotherWayAfterALateDownloadIsLeftAlone()
+        {
+            var a = Avatar("A");
+            setup = Setup();
+            setup.Expect(a);
+            setup.TryFinish(EditorApplication.timeSinceStartup + PackageSetup.PendingTimeout + 5);
+            setup.Forget(a);
+            imported = true;
+            setup.TryFinish(EditorApplication.timeSinceStartup);
+            Assert.That(finished, Is.Empty);
+        }
+
+        [Test]
+        public void ScriptErrorsAreNamedSoonAndNotAsAWarningToReport()
+        {
+            var a = Avatar("A");
+            setup = Setup();
+            setup.Expect(a);
+            errors = true;
+            setup.TryFinish(EditorApplication.timeSinceStartup + 5);
+            Assert.That(setup.Waiting(a), Is.True, "maybe between two compilations");
+            var logged = new List<LogType>();
+            void Logged(string text, string stack, LogType type) { if (text.StartsWith("[My Avatar]")) logged.Add(type); }
+            Application.logMessageReceived += Logged;
+            try { setup.TryFinish(EditorApplication.timeSinceStartup + PackageSetup.ScriptErrorsAfter + 5); }
+            finally { Application.logMessageReceived -= Logged; }
+            StringAssert.Contains("Fix the red errors", setup.TakeNote(a));
+            CollectionAssert.AreEqual(new[] { LogType.Log }, logged);
+            errors = false; imported = true;
+            setup.TryFinish(EditorApplication.timeSinceStartup);
+            CollectionAssert.AreEqual(new[] { "A" }, finished);
         }
 
         [Test]

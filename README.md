@@ -1,5 +1,14 @@
 # My Avatar
 
+## 0.11.19 — 2026-12-29
+
+- **Adding native face tracking to a project with an older VRChat SDK also updates VRCFury when it has to.** VRCFury before 1.1435 stops
+  every script of the project once the SDK is updated, and face tracking then waited for nothing.
+- Face tracking and GoGoLoco no longer give up 5 minutes after you asked: the wait starts once the download is done, and the setup
+  still finishes by itself if Unity takes longer.
+- When a setup is held up, the card says why: script errors in the project, or what is still missing.
+- Needs Orbiters Toolkit 0.5.41.
+
 ## 0.11.18 — 2026-12-29
 
 - A texture the editor already holds smaller than its optimized copy uploads as it is, as before; the Console says so in a

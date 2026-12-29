@@ -23,11 +23,11 @@ namespace Orbiters.MyAvatar.Editor
         /// <summary>
         /// Shows a section's note (hidden when empty), orange for a warning. A warning that just appeared also goes to My
         /// Avatar's diagnostics, without the avatar's and its objects' names (<see cref="MyAvatarIssueReporter.ShownOnAvatar"/>);
-        /// the same warning shown again does not.
+        /// the same warning shown again does not, nor one that was reported where it happened (<paramref name="report"/> false).
         /// </summary>
-        internal static void ShowNote(Label note, string text, bool warning, string section, Component avatar)
+        internal static void ShowNote(Label note, string text, bool warning, string section, Component avatar, bool report = true)
         {
-            bool appeared = warning && !string.IsNullOrEmpty(text) && (note.text != text || !note.ClassListContains("warning"));
+            bool appeared = report && warning && !string.IsNullOrEmpty(text) && (note.text != text || !note.ClassListContains("warning"));
             note.text = text ?? string.Empty;
             note.EnableInClassList("warning", warning);
             note.style.display = string.IsNullOrEmpty(text) ? DisplayStyle.None : DisplayStyle.Flex;

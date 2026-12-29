@@ -72,7 +72,7 @@ namespace Orbiters.MyAvatar.Editor
         {
             // What a download finished meanwhile did (or why it didn't), said once.
             string finished = GoGoLoco.Downloads.TakeNote(avatar);
-            if (finished != null) SetNote(finished, !finished.StartsWith("GoGoLoco is on", System.StringComparison.Ordinal));
+            if (finished != null) SetNote(finished, !finished.StartsWith("GoGoLoco is on", System.StringComparison.Ordinal), report: false);
             root = avatar ? TextureOptimization.AvatarRoot(avatar) : null;
             bool fits = root != null && GoGoLoco.Fits(root.transform);
             setupsKey = DuplicateSetups.Key(root != null ? root.transform : null);
@@ -339,6 +339,6 @@ namespace Orbiters.MyAvatar.Editor
             frame.Actions.Add(select);
         }
 
-        private void SetNote(string text, bool warning) => AvatarSection.ShowNote(note, text, warning, "Locomotion", avatar);
+        private void SetNote(string text, bool warning, bool report = true) => AvatarSection.ShowNote(note, text, warning, "Locomotion", avatar, report);
     }
 }

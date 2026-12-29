@@ -112,7 +112,7 @@ namespace Orbiters.MyAvatar.Editor
             bool finishedWell = finished != null && (finished.StartsWith("Face tracking is on", System.StringComparison.Ordinal) || finished.StartsWith("Native face tracking is on", System.StringComparison.Ordinal));
             // Native face tracking on once its download was imported: the card says what's next, as after a replace here.
             if (finishedNative != null && finishedWell) { done = true; SetNote(null, false); }
-            else if (finished != null) SetNote(finished, !finishedWell);
+            else if (finished != null) SetNote(finished, !finishedWell, report: false);
             root = avatar ? TextureOptimization.AvatarRoot(avatar) : null;
             setupsKey = DuplicateSetups.Key(root != null ? root.transform : null);
             report = FaceTrackingDetection.Inspect(root != null ? root.transform : null);
@@ -900,7 +900,7 @@ namespace Orbiters.MyAvatar.Editor
             confirm.SetEnabled(migration.HasAnything);
         }
 
-        private void SetNote(string text, bool warning) => AvatarSection.ShowNote(note, text, warning, "Face tracking", avatar);
+        private void SetNote(string text, bool warning, bool report = true) => AvatarSection.ShowNote(note, text, warning, "Face tracking", avatar, report);
 
         // The switch from a legacy OSC setup, said plainly (its tooltip tells what it costs and frees).
         internal const string SwitchLabel = "Switch to VRChat face tracking";

@@ -25,7 +25,8 @@ namespace Orbiters.MyAvatar.Editor.FaceTracking
         /// <summary>The downloads native face tracking needs (Pawlygon VRC Facetracking and SDK 3.10.6+), and avatars waiting for them.</summary>
         internal static readonly PackageSetup DownloadsNative = new PackageSetup("FaceTrackingNative", "native face tracking", "Pawlygon VRC Facetracking",
             // Its script too: right after a download the prefab is there before Unity compiled the script it uses.
-            () => !FaceTrackingNative.PackagesNeedChange && FaceTrackingNative.TemplateProblem() == null, FinishNative);
+            () => !FaceTrackingNative.PackagesNeedChange && FaceTrackingNative.TemplateProblem() == null, FinishNative,
+            () => FaceTrackingNative.SdkRequirementMessage() ?? FaceTrackingNative.TemplateProblem());
 
         /// <summary>The packages to download before legacy face tracking can be set up (package ids), empty when none.</summary>
         internal static List<string> Missing()
@@ -48,7 +49,7 @@ namespace Orbiters.MyAvatar.Editor.FaceTracking
             if (!FaceTrackingNative.SdkSupported) return FaceTrackingNative.SdkRequirementMessage();
             var missing = MissingNative();
             if (missing.Count > 0) return "Download " + string.Join(" and ", missing) + " first.";
-            DownloadsNative.Forget(avatar);
+            DownloadsNative.Forget(avatar); Downloads.Forget(avatar);
             return ApplyNative(root, report);
         }
 
@@ -96,7 +97,7 @@ namespace Orbiters.MyAvatar.Editor.FaceTracking
             if (!report.Ready) return "This avatar's face does not have enough face tracking blendshapes.";
             var missing = Missing();
             if (missing.Count > 0) return "Download " + string.Join(" and ", missing) + " first.";
-            Downloads.Forget(avatar);
+            Downloads.Forget(avatar); DownloadsNative.Forget(avatar);
             return Apply(root, report);
         }
 
