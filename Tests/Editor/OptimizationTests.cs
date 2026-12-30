@@ -668,6 +668,18 @@ namespace Orbiters.MyAvatar.Editor.Tests
             Changed("blendshape offsets", m => { m.ClearBlendShapes(); m.AddBlendShapeFrame("Smile", 100, smile.Select(d => d * 2f).ToArray(), null, null); });
         }
 
+        // Selecting an avatar no longer turns a new model's Read/Write on: its estimate must not read (and log errors about)
+        // a mesh scripts can't read yet. Any error logged fails the test.
+        [Test] public void AnEstimateLeavesOutAMeshThatCannotBeReadYet()
+        {
+            var mesh = Plane("Unreadable", 32).sharedMesh;
+            mesh.UploadMeshData(true);
+            Assert.That(mesh.isReadable, Is.False);
+            PolygonReduction.Reduce(new Toolkit.Editor.VRChat.Optimization.AvatarUsage(root), 1f, new List<Mesh>(), background: true);
+            Assert.That(PolygonReduction.Measuring, Is.False);
+            Assert.That(PolygonReduction.Unread(root), Is.True, "Its card says that it is not measured yet.");
+        }
+
         // More large meshes than the cache's usual size: once each is simplified, the next estimate finds them all.
         [UnityTest] public IEnumerator EstimatesWithManyLargeMeshesSettle()
         {

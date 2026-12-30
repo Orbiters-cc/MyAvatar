@@ -618,6 +618,8 @@ namespace Orbiters.MyAvatar.Editor
             if (!pending) polygonValue.text = Looks[stop].Name + " · " + Looks[stop].Budget;
             polygonLine.text = result == null || PolygonReduction.Measuring ? "Measuring the polygons…"
                 : result.Error != null ? "The polygons couldn't be measured."
+                : result.Report.Polygons == 0 && PolygonReduction.Unread(TextureOptimization.AvatarRoot(avatar)) ?
+                    "Not measured yet: the model's Read/Write is off (see VRChat import settings)."
                 : result.Report.Polygons == 0 ? "No polygon to remove within " + Looks[stop].Budget + ": every one shapes the avatar."
                 : Count(result.Report.Polygons) + " polygons fewer at upload · " + Count(result.Now.Polys) + " → " + Count(result.Upload.Polys);
             polygonLine.tooltip = "Each mesh is simplified as far as its surface stays within " + Looks[stop].Budget + " of where it was, at rest, as the avatar stands " +
