@@ -1,5 +1,14 @@
 # My Avatar
 
+## 0.11.20 — 2026-12-30
+
+- **Clicking an avatar changes no files any more.** Import settings that need fixing for VRChat are fixed a few at a time once Unity is
+  quiet, and at the latest when an upload starts.
+- Selecting an avatar holds up Unity less: its size and rank estimates run in small steps, once you stop clicking.
+- Uploading an avatar with reduced meshes again reuses the meshes already made.
+- Error reports wait for your answer to their card (Orbiters Toolkit 0.5.43).
+- Needs Orbiters Toolkit 0.5.43.
+
 ## 0.11.19 — 2026-12-29
 
 - **Adding native face tracking to a project with an older VRChat SDK also updates VRCFury when it has to.** VRCFury before 1.1435 stops
