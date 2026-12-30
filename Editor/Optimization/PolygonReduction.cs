@@ -36,7 +36,10 @@ namespace Orbiters.MyAvatar.Editor.Optimization
         private const float Broad = .25f;
         // A whole upload, not the last few meshes of it: a smaller LRU evicts each garment just before
         // the next upload asks for it. Bound the extra retained results by memory, including negative entries.
+        // What the estimates need is kept besides, whatever it weighs, and so are this many meshes in all: a body with
+        // hundreds of shapes passes the budget alone, and must not be simplified again at every upload for that.
         private const long CacheBudget = 64L << 20;
+        private const int Capacity = 16;
 
         /// <summary>
         /// Which simplifier Fewer polygons runs: true (the default, until the two are compared on real avatars in Unity) runs
@@ -397,20 +400,25 @@ namespace Orbiters.MyAvatar.Editor.Optimization
 
         private static void Trim(State runs)
         {
-            // Active estimates must settle even if they alone exceed the budget. Charge their bytes
-            // against it first. Discard older uploads before touching this one.
-            for (int i = 0; runs.Bytes > runs.Budget && i < runs.Order.Count;)
+            if (runs.Bytes <= runs.Budget || runs.Done.Count <= Capacity) return;
+            // Active estimates must settle: theirs stay, and are not charged to the uploads.
+            var needed = new HashSet<string>(runs.Wanted.Values.SelectMany(keys => keys));
+            long extra = runs.Done.Where(d => !needed.Contains(d.Key)).Sum(d => d.Value.Bytes);
+            bool Full() => extra > runs.Budget && runs.Done.Count > Capacity;
+            void Drop(string key) { extra -= runs.Done[key].Bytes; Forget(runs, key); }
+            // Discard older uploads before touching this one.
+            for (int i = 0; Full() && i < runs.Order.Count;)
             {
                 string key = runs.Order[i];
-                if (runs.Upload.Contains(key) || runs.Needed(key)) { i++; continue; }
-                Forget(runs, key);
+                if (runs.Upload.Contains(key) || needed.Contains(key)) { i++; continue; }
+                Drop(key);
             }
             // Even this upload does not fit. Keep its prefix so the next run can still reuse it.
             // Called only after copying the result to the avatar.
-            for (int i = runs.Order.Count - 1; runs.Bytes > runs.Budget && i >= 0; i--)
+            for (int i = runs.Order.Count - 1; Full() && i >= 0; i--)
             {
                 string key = runs.Order[i];
-                if (!runs.Needed(key)) Forget(runs, key);
+                if (!needed.Contains(key)) Drop(key);
             }
         }
 

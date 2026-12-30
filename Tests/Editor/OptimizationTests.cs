@@ -678,13 +678,14 @@ namespace Orbiters.MyAvatar.Editor.Tests
             Assert.AreEqual(18, PolygonReduction.HeldCount, "the entire small upload fits");
             using (PolygonReduction.Isolated(budget: 1))
             {
-                var plane = Plane("Oversize", 40);
-                var source = plane.sharedMesh;
+                var planes = Enumerable.Range(0, 18).Select(i => Plane("Oversize " + i, 40, 1f + i * .01f)).ToList();
+                var sources = planes.Select(p => p.sharedMesh).ToList();
                 made.Clear();
                 PolygonReduction.Reduce(new Toolkit.Editor.VRChat.Optimization.AvatarUsage(root), 1f, made);
                 owned.AddRange(made);
-                Assert.AreEqual(0, PolygonReduction.HeldCount);
-                Assert.IsTrue(plane.sharedMesh && plane.sharedMesh != source, "eviction must leave the upload copy intact");
+                Assert.AreEqual(16, PolygonReduction.HeldCount, "as many as before the budget, whatever they weigh");
+                for (int i = 0; i < planes.Count; i++)
+                    Assert.IsTrue(planes[i].sharedMesh && planes[i].sharedMesh != sources[i], "eviction must leave the upload copy intact");
             }
         }
 
