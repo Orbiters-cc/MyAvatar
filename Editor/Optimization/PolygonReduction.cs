@@ -34,8 +34,11 @@ namespace Orbiters.MyAvatar.Editor.Optimization
         // A blendshape moving at least this share of a mesh reshapes a broad area smoothly (a body type, a muscle flex, a pose
         // corrective); one moving less is an expression, a viseme or a small toggle (a face's are under a fifth of a body).
         private const float Broad = .25f;
-        // Meshes simplified, by their source's content and budget: the estimate measures again at every change. At least
-        // this many are kept, more when the avatars' last estimates need more (every mesh each of them measures).
+        // A whole upload, not the last few meshes of it: a smaller LRU evicts each garment just before
+        // the next upload asks for it. Bound the extra retained results by memory, including negative entries.
+        // What the estimates need is kept besides, whatever it weighs, and so are this many meshes in all: a body with
+        // hundreds of shapes passes the budget alone, and must not be simplified again at every upload for that.
+        private const long CacheBudget = 64L << 20;
         private const int Capacity = 16;
 
         /// <summary>
@@ -60,7 +63,9 @@ namespace Orbiters.MyAvatar.Editor.Optimization
         // The cache and the background runs. Tests work in a state of their own (Isolated): the user's estimates keep theirs.
         private sealed class State
         {
-            public readonly Dictionary<string, Mesh> Done = new Dictionary<string, Mesh>();
+            public readonly Dictionary<string, (Mesh Mesh, long Bytes)> Done = new Dictionary<string, (Mesh, long)>();
+            public long Bytes, Budget = CacheBudget;
+            public HashSet<string> Upload = new HashSet<string>();
             // Keys from the least to the most recently used.
             public readonly List<string> Order = new List<string>();
             // What each avatar's last estimate needs, by the avatar's instance: kept whatever the capacity, and only what
@@ -101,6 +106,8 @@ namespace Orbiters.MyAvatar.Editor.Optimization
                 foreach (var mesh in Held) if (mesh) Object.DestroyImmediate(mesh);
                 Held.Clear();
                 Done.Clear();
+                Bytes = 0;
+                Upload.Clear();
                 Order.Clear();
                 Wanted.Clear();
                 Running.Clear();
@@ -146,6 +153,7 @@ namespace Orbiters.MyAvatar.Editor.Optimization
             int removed = 0;
             float budget = Budget(quality);
             var keys = new HashSet<string>();
+            if (!background) runs.Upload = keys;
             foreach (var renderer in usage.Root.GetComponentsInChildren<Renderer>(true))
             {
                 if (!(renderer is SkinnedMeshRenderer || renderer is MeshRenderer)) continue;
@@ -212,6 +220,7 @@ namespace Orbiters.MyAvatar.Editor.Optimization
                 MeshOptimization.SetMesh(renderer, copy);
                 made.Add(copy);
                 removed += before - Triangles(copy);
+                Trim(runs);
             }
             if (background)
             {
@@ -219,6 +228,7 @@ namespace Orbiters.MyAvatar.Editor.Optimization
                 foreach (int gone in runs.Wanted.Keys.Where(k => k != 0 && k != owner && EditorUtility.InstanceIDToObject(k) == null).ToList()) runs.Wanted.Remove(gone);
                 runs.Wanted[owner] = keys;
             }
+            Trim(runs);
             return removed;
         }
 
@@ -247,11 +257,11 @@ namespace Orbiters.MyAvatar.Editor.Optimization
         /// <summary>
         /// A cache and background runs of their own until disposed (tests): the user's stay as they are, theirs released then.
         /// </summary>
-        internal static IDisposable Isolated()
+        internal static IDisposable Isolated(long budget = CacheBudget)
         {
             var outer = state;
             Outer.Add(outer);
-            state = new State();
+            state = new State { Budget = budget };
             return new Scope(() =>
             {
                 state.Release();
@@ -335,6 +345,7 @@ namespace Orbiters.MyAvatar.Editor.Optimization
                 runs.Free(request.Source);
                 // A mesh that failed is remembered as one with nothing to gain: it isn't tried again and again.
                 Remember(runs, request.Key, result);
+                Trim(runs);
                 runs.Running.Remove(request.Key);
             }
             runs.Working = false;
@@ -344,9 +355,16 @@ namespace Orbiters.MyAvatar.Editor.Optimization
 
         private static bool Lookup(State runs, string key, out Mesh mesh)
         {
-            if (!runs.Done.TryGetValue(key, out mesh)) return false;
+            mesh = null;
+            if (!runs.Done.TryGetValue(key, out var entry)) return false;
+            mesh = entry.Mesh;
             // A mesh destroyed from outside: made again.
-            if (!ReferenceEquals(mesh, null) && mesh == null) { runs.Done.Remove(key); runs.Order.Remove(key); mesh = null; return false; }
+            if (!ReferenceEquals(mesh, null) && mesh == null)
+            {
+                Forget(runs, key);
+                mesh = null;
+                return false;
+            }
             runs.Order.Remove(key);
             runs.Order.Add(key);
             return true;
@@ -356,24 +374,52 @@ namespace Orbiters.MyAvatar.Editor.Optimization
         private static Mesh Remember(State runs, string key, Mesh mesh)
         {
             // Two runs of one mesh (an upload beside an estimate's background run): the first result stays.
-            if (runs.Done.TryGetValue(key, out var known))
+            if (Lookup(runs, key, out var known))
             {
                 if (!ReferenceEquals(known, mesh)) runs.Free(mesh);
                 return known;
             }
-            runs.Done[key] = mesh;
+            long bytes = mesh == null ? 0 : UnityEngine.Profiling.Profiler.GetRuntimeMemorySizeLong(mesh);
+            // Without a native reading do not retain an unbudgeted upload mesh.
+            if (mesh != null && bytes <= 0) bytes = runs.Budget;
+            bytes += 256L + 2L * key.Length;
+            runs.Done[key] = (mesh, bytes);
+            runs.Bytes += bytes;
             runs.Order.Add(key);
-            // The least recently used go first; what an avatar's last estimate measures stays, or it would simplify again forever.
-            var needed = new HashSet<string>(runs.Wanted.Values.SelectMany(keys => keys));
-            for (int i = 0; runs.Done.Count > Math.Max(Capacity, needed.Count) && i < runs.Order.Count;)
-            {
-                string old = runs.Order[i];
-                if (needed.Contains(old) || old == key) { i++; continue; }
-                runs.Free(runs.Done[old]);
-                runs.Done.Remove(old);
-                runs.Order.RemoveAt(i);
-            }
             return mesh;
+        }
+
+        private static void Forget(State runs, string key)
+        {
+            var entry = runs.Done[key];
+            runs.Bytes -= entry.Bytes;
+            runs.Free(entry.Mesh);
+            runs.Done.Remove(key);
+            runs.Order.Remove(key);
+        }
+
+        private static void Trim(State runs)
+        {
+            if (runs.Bytes <= runs.Budget || runs.Done.Count <= Capacity) return;
+            // Active estimates must settle: theirs stay, and are not charged to the uploads.
+            var needed = new HashSet<string>(runs.Wanted.Values.SelectMany(keys => keys));
+            long extra = runs.Done.Where(d => !needed.Contains(d.Key)).Sum(d => d.Value.Bytes);
+            bool Full() => extra > runs.Budget && runs.Done.Count > Capacity;
+            void Drop(string key) { extra -= runs.Done[key].Bytes; Forget(runs, key); }
+            // Discard older uploads before touching this one.
+            for (int i = 0; Full() && i < runs.Order.Count;)
+            {
+                string key = runs.Order[i];
+                if (runs.Upload.Contains(key) || needed.Contains(key)) { i++; continue; }
+                Drop(key);
+            }
+            // Even this upload does not fit. Keep its prefix so the next run can still reuse it.
+            // Called only after copying the result to the avatar.
+            for (int i = runs.Order.Count - 1; Full() && i >= 0; i--)
+            {
+                string key = runs.Order[i];
+                if (!needed.Contains(key)) Drop(key);
+            }
         }
 
         // ---- Simplifying ----
@@ -625,7 +671,7 @@ namespace Orbiters.MyAvatar.Editor.Optimization
                     .Where(s => s.Points != null).ToList();
                 // The broad shapes' source, read once for every try; matching a try's vertices to it runs on another thread
                 // in the background (seconds on a body, on the editor's thread it stalled the Inspector).
-                var shapes = new MeshParts.ShapeSource(free);
+                MeshParts.ShapeSource shapes = null;
                 await Pause();
 
                 async Task<Mesh> Try(float keep)
@@ -638,10 +684,15 @@ namespace Orbiters.MyAvatar.Editor.Optimization
                         else MeshSimplifier.Simplify(plain, target, options, result);
                         token.ThrowIfCancellationRequested();
                         var vertices = result.vertices;
-                        var targetNormals = result.normals;
-                        var matches = background ? await Task.Run(() => shapes.Match(vertices, targetNormals), token) : shapes.Match(vertices, targetNormals);
-                        token.ThrowIfCancellationRequested();
-                        shapes.Apply(result, matches, _ => true);
+                        // When neither mesh has frames there is nothing to transfer or rewrite.
+                        if (free.blendShapeCount != 0 || result.blendShapeCount != 0)
+                        {
+                            shapes ??= new MeshParts.ShapeSource(free);
+                            var targetNormals = result.normals;
+                            var matches = background ? await Task.Run(() => shapes.Match(vertices, targetNormals), token) : shapes.Match(vertices, targetNormals);
+                            token.ThrowIfCancellationRequested();
+                            shapes.Apply(result, matches, _ => true);
+                        }
                         // The simplified surface in the same poses, read here; measured anywhere.
                         var triangles = result.triangles;
                         var resultNormals = result.normals;

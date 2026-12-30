@@ -668,6 +668,44 @@ namespace Orbiters.MyAvatar.Editor.Tests
             Changed("blendshape offsets", m => { m.ClearBlendShapes(); m.AddBlendShapeFrame("Smile", 100, smile.Select(d => d * 2f).ToArray(), null, null); });
         }
 
+        [Test] public void UploadKeepsMoreThanSixteenMeshesButCopiesEvenAnOversizeResult()
+        {
+            for (int i = 0; i < 18; i++) Plane("Plane " + i, 32, i * .01f);
+            var made = new List<Mesh>();
+            PolygonReduction.Reduce(new Toolkit.Editor.VRChat.Optimization.AvatarUsage(root), 1f, made);
+            owned.AddRange(made);
+            Assert.AreEqual(18, made.Count);
+            Assert.AreEqual(18, PolygonReduction.HeldCount, "the entire small upload fits");
+            using (PolygonReduction.Isolated(budget: 1))
+            {
+                var planes = Enumerable.Range(0, 18).Select(i => Plane("Oversize " + i, 40, 1f + i * .01f)).ToList();
+                var sources = planes.Select(p => p.sharedMesh).ToList();
+                made.Clear();
+                PolygonReduction.Reduce(new Toolkit.Editor.VRChat.Optimization.AvatarUsage(root), 1f, made);
+                owned.AddRange(made);
+                Assert.AreEqual(16, PolygonReduction.HeldCount, "as many as before the budget, whatever they weigh");
+                for (int i = 0; i < planes.Count; i++)
+                    Assert.IsTrue(planes[i].sharedMesh && planes[i].sharedMesh != sources[i], "eviction must leave the upload copy intact");
+            }
+        }
+
+        [Test] public void BroadShapeStillMovesTheSimplifiedSurface()
+        {
+            var plane = Plane("Broad", 40);
+            var mesh = plane.sharedMesh;
+            var move = Vector3.forward * .01f;
+            mesh.AddBlendShapeFrame("Wide", 100, Enumerable.Repeat(move, mesh.vertexCount).ToArray(), null, null);
+            plane.SetBlendShapeWeight(0, 50f);
+            var made = new List<Mesh>();
+            PolygonReduction.Reduce(new Toolkit.Editor.VRChat.Optimization.AvatarUsage(root), 1f, made);
+            owned.AddRange(made);
+            Assert.AreNotSame(mesh, plane.sharedMesh);
+            Assert.AreEqual("Wide", plane.sharedMesh.GetBlendShapeName(0));
+            var offsets = new Vector3[plane.sharedMesh.vertexCount];
+            plane.sharedMesh.GetBlendShapeFrameVertices(0, 0, offsets, null, null);
+            Assert.IsTrue(offsets.All(v => Vector3.Distance(v, move) < 1e-6f));
+        }
+
         // More large meshes than the cache's usual size: once each is simplified, the next estimate finds them all.
         [UnityTest] public IEnumerator EstimatesWithManyLargeMeshesSettle()
         {
