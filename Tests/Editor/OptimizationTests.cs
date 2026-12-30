@@ -431,6 +431,35 @@ namespace Orbiters.MyAvatar.Editor.Tests
             Assert.That(body.bones.Length, Is.EqualTo(3));
         }
 
+        [Test] public void AnEditUndoneBetweenRenderersDoesNotChangeTheCachedDensity()
+        {
+            var texture = Own(new Texture2D(8, 8));
+            var material = Own(new Material(Shader.Find("Standard")) { mainTexture = texture });
+            var mesh = Own(new Mesh
+            {
+                vertices = new[] { Vector3.zero, Vector3.right, Vector3.up },
+                uv = new[] { Vector2.zero, Vector2.right, Vector2.up },
+                triangles = new[] { 0, 1, 2 },
+            });
+            for (int i = 0; i < 2; i++)
+            {
+                var part = new GameObject("Board");
+                part.transform.SetParent(root.transform, false);
+                part.AddComponent<MeshFilter>().sharedMesh = mesh;
+                part.AddComponent<MeshRenderer>().sharedMaterial = material;
+            }
+            var parts = root.GetComponentsInChildren<MeshRenderer>();
+            using var steps = TextureDensity.Measure(settings, TextureMatching.Slots(settings)).GetEnumerator();
+            Assert.That(steps.MoveNext(), Is.True);
+            var next = parts.Single(r => r != steps.Current);
+            next.transform.localScale = Vector3.one * 3;
+            steps.MoveNext();
+            next.transform.localScale = Vector3.one;
+            Assert.That(steps.MoveNext(), Is.False);
+            var measured = TextureDensity.MetersPerTexture(settings, TextureMatching.Slots(settings));
+            Assert.That(measured[texture], Is.EqualTo(1f).Within(1e-3f));
+        }
+
         [Test] public void TexturesAreSizedFromWhatTheyCoverOnTheMesh()
         {
             // A one-meter square with the whole texture on it.

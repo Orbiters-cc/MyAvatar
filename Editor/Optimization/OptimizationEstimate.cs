@@ -481,6 +481,9 @@ namespace Orbiters.MyAvatar.Editor.Optimization
                         {
                             // What they read first, then each platform's plan on a frame of its own.
                             if (!TexturesMeasured(job, (job.Passes & OptimizationPasses.ResizeTextures) != 0)) return;
+                            // Both plans must describe the avatar at the start, even if an edit
+                            // between them is undone before the estimate finishes.
+                            if (Changed(job)) { Finished(id, job); return; }
                             if (job.PcTextures == null) { job.PcTextures = TextureOptimization.Build(job.Avatar, false); return; }
                             cached.TexturesKey = null;
                             cached.PcTextures = job.PcTextures;
@@ -598,8 +601,8 @@ namespace Orbiters.MyAvatar.Editor.Optimization
         {
             if (surfaces)
             {
-                job.Surfaces ??= TextureDensity.Measure(job.Avatar, TextureMatching.Slots(job.Avatar)).GetEnumerator();
-                if (!Ran(job.Surfaces)) return false;
+                job.Surfaces ??= TextureDensity.Measure(job.Avatar, TextureMatching.Slots(job.Avatar), milliseconds: MeasureMilliseconds).GetEnumerator();
+                if (job.Surfaces.MoveNext()) return false;
             }
             job.Alpha ??= TextureOptimization.MeasureAlpha(TextureMatching.Slots(job.Avatar)).GetEnumerator();
             return Ran(job.Alpha);
@@ -618,13 +621,16 @@ namespace Orbiters.MyAvatar.Editor.Optimization
             return !any;
         }
 
+        private static bool Changed(Job job) => !job.Avatar || job.Avatar.uploadOptimization.Passes != job.Passes ||
+            Key(job.Avatar, job.Passes) != job.Key;
+
         private static void Finished(int id, Job job)
         {
             DownloadSize.SaveMeasures();
             state.Running.Remove(id);
             // Changed while it was measured (it may have waited a while for the clicks to stop): some of it is the avatar as
             // it was. Not kept, so whoever shows it asks for it as it is now.
-            if (job.Result.Error == null && job.Avatar && Key(job.Avatar, job.Passes) != job.Key)
+            if (job.Result.Error == null && Changed(job))
             {
                 state.Parts.Remove(id);
                 Report(job);

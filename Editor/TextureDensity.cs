@@ -94,14 +94,16 @@ namespace Orbiters.MyAvatar.Editor
         }
 
         /// <summary>
-        /// The same, one renderer a step (a body takes some milliseconds): once every step ran, <see cref="MetersPerTexture"/>
+        /// The same, yielding between renderers after the frame budget. Once every step ran, <see cref="MetersPerTexture"/>
         /// answers at once, unless the avatar changed meanwhile. No step when it is measured already.
         /// </summary>
-        internal static IEnumerable<Renderer> Measure(MyAvatar avatar, List<TextureSlot> slots, Dictionary<Texture, float> result = null)
+        internal static IEnumerable<Renderer> Measure(MyAvatar avatar, List<TextureSlot> slots, Dictionary<Texture, float> result = null, double milliseconds = 0)
         {
             string key = TextureOptimization.ChangeKey(avatar);
             int id = avatar.GetInstanceID();
             if (Cache.TryGetValue(id, out var cached) && cached.Key == key) yield break;
+            // A synchronous call cannot change between renderers. Only the estimate yields.
+            var watch = result == null ? System.Diagnostics.Stopwatch.StartNew() : null;
             result ??= new Dictionary<Texture, float>();
             var uses = new List<(Texture Texture, float Repeat, Renderer Renderer, int Index)>();
             foreach (var slot in slots.Where(s => s.existing && !ViewMapped(s.property + " " + s.description)))
@@ -117,7 +119,12 @@ namespace Orbiters.MyAvatar.Editor
             {
                 if (!parts.Key) continue;
                 Areas(parts.Key, parts.Distinct(), areas);
+                if (watch == null || watch.Elapsed.TotalMilliseconds < milliseconds) continue;
                 yield return parts.Key;
+                // Check on every resume, not just at the end. An edit followed by Undo could
+                // otherwise leave one renderer measured at the wrong scale under the original key.
+                if (!avatar || TextureOptimization.ChangeKey(avatar) != key) yield break;
+                watch.Restart();
             }
             foreach (var use in uses)
             {
@@ -127,8 +134,6 @@ namespace Orbiters.MyAvatar.Editor
                 float meters = Mathf.Sqrt(world / (uv * use.Repeat));
                 if (!result.TryGetValue(use.Texture, out float most) || meters > most) result[use.Texture] = meters;
             }
-            // Changed between two steps: measured whole when it is asked.
-            if (!avatar || TextureOptimization.ChangeKey(avatar) != key) yield break;
             // Avatars gone since (an upload's build copy) leave the cache.
             foreach (int gone in Cache.Keys.Where(k => k != id && EditorUtility.InstanceIDToObject(k) == null).ToList()) Cache.Remove(gone);
             Cache[id] = (key, result);
@@ -176,7 +181,7 @@ namespace Orbiters.MyAvatar.Editor
                 foreach (int submesh in submeshes)
                     if (submesh < shape.Mesh.subMeshCount) areas[(renderer, submesh)] = Areas(shape.Mesh, submesh, world, uv);
             }
-            finally { if (shape.Mesh != null && shape.Mesh.name == Baked) UnityEngine.Object.DestroyImmediate(shape.Mesh); }
+            finally { if (renderer is SkinnedMeshRenderer && shape.Mesh != null) UnityEngine.Object.DestroyImmediate(shape.Mesh); }
         }
 
         // Surface and UV areas of one submesh's triangles.
