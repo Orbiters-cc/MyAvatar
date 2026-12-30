@@ -1,5 +1,10 @@
 # My Avatar
 
+## 0.11.21 — 2026-12-31
+
+- Removing an avatar while its Inspector was still filling in no longer writes an error to the Console.
+- A tool that could not be installed from the Tools card says why, as VRChat's package manager reports it.
+
 ## 0.11.20 — 2026-12-30
 
 - **Clicking an avatar changes no files any more.** Import settings that need fixing for VRChat are fixed a few at a time once Unity is

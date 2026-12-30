@@ -157,6 +157,7 @@ namespace Orbiters.MyAvatar.Editor
             });
             content.Add(accessories);
             // The cards below the first screen come over the next frames; face tracking is read first, for its notice above.
+            // The avatar may be removed meanwhile, before the Inspector is taken down: the rest is not built then.
             cards = Orbiters.Toolkit.Editor.ShownContent.FillInSteps(content, new Action[]
             {
                 () => faceTracking = new FaceTrackingSection(avatar) { Notice = faceTrackingNotice },
@@ -173,7 +174,7 @@ namespace Orbiters.MyAvatar.Editor
                 () => content.Add(new VersioningSection()),
 #endif
                 () => content.Add(new ToolsSection(avatar)),
-            }, "MyAvatar." + avatar.GetInstanceID());
+            }.Select(build => (Action)(() => { if (avatar) build(); })), "MyAvatar." + avatar.GetInstanceID());
             RefreshResults();
             if (EditorApplication.isPlayingOrWillChangePlaymode || EditorUtility.IsPersistent(avatar))
             { content.SetEnabled(false); root.Add(new OrbitersNoticeElement("Use My Avatar on a scene avatar outside Play Mode.", HelpBoxMessageType.Info)); }

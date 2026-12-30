@@ -78,6 +78,19 @@ namespace Orbiters.MyAvatar.Editor.Tests
             Assert.That(AvatarChanges.WatcherCount(avatar), Is.Zero, "a built page that is on no screen");
         }
 
+        // The cards come over several frames: an avatar removed (or replaced by an import) in between left the next card reading
+        // a destroyed component. Any error logged fails the test.
+        [Test]
+        public void AnAvatarRemovedWhileItsCardsComeBuildsNoMore()
+        {
+            editor.Build(new OrbitersInspectorShell());
+            var cards = (Orbiters.Toolkit.Editor.StepwiseContent)typeof(MyAvatarEditor).GetField("cards", Private).GetValue(editor);
+            Assert.That(cards.Done, Is.False, "cards are still to come");
+            UnityEngine.Object.DestroyImmediate(avatar);
+            cards.Finish();
+            Assert.That(cards.Done, Is.True);
+        }
+
         // Checks moved to the Orbiters settings window: the main page has no Checks section, the settings window's
         // "My Avatar · Checks" card shows them for the avatar whose My Avatar opened it, and says which one.
         [Test]
