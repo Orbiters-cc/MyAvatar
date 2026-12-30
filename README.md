@@ -6,6 +6,9 @@
   quiet, and at the latest when an upload starts.
 - Selecting an avatar holds up Unity less: its size and rank estimates run in small steps, once you stop clicking.
 - Uploading an avatar with reduced meshes again reuses the meshes already made.
+- **An accessory you drop no longer brings the text files beside it to Orbiters AI.** A model dropped from Downloads could send any
+  .txt or .md lying next to it. Now only the accessory's own texts are read: those in its package or archive, in its own folder, or
+  dropped with it. When in doubt none is, and the placement works from the names.
 - Error reports wait for your answer to their card (Orbiters Toolkit 0.5.43).
 - Needs Orbiters Toolkit 0.5.43.
 

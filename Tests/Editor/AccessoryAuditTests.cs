@@ -165,6 +165,58 @@ namespace Orbiters.MyAvatar.Editor.Tests
             Assert.That(drop.docs[0].text.Length, Is.EqualTo(AccessoryImport.MaxDocChars));
         }
 
+        private List<string> TextsOf(params string[] dropped) =>
+            AccessoryImport.Expand(dropped.Select(d => Path.Combine(temp, d)).ToArray(), AccessoryImport.ProjectRoot, Path.Combine(temp, "Staging")).docs.Select(d => d.name).ToList();
+
+        private void Files(params string[] files)
+        {
+            foreach (var file in files)
+            {
+                string path = Path.Combine(temp, file);
+                Directory.CreateDirectory(Path.GetDirectoryName(path));
+                File.WriteAllText(path, "fixture");
+            }
+        }
+
+        // The texts go to Orbiters AI: a model dropped on its own brings none of the files that lie beside it.
+        [Test] public void AModelDroppedAloneBringsNoTextBesideIt()
+        {
+            Files("Downloads/Hat.fbx", "Downloads/README.txt", "Downloads/passwords.txt", "Hat/Hat.fbx", "Hat/README.txt", "Hat/diary.md", "Hat/Hat.unity");
+            Assert.That(TextsOf("Downloads/Hat.fbx"), Is.Empty);
+            Assert.That(TextsOf("Hat/Hat.fbx"), Is.Empty, "Outside the project nothing says the folder is the hat's alone.");
+            Assert.That(TextsOf("Hat/Hat.unity"), Is.Empty);
+            Assert.That(TextsOf("Hat/Hat.fbx", "Hat/README.txt"), Is.EqualTo(new[] { "README.txt" }), "Dropped with it, it is given.");
+        }
+
+        [Test] public void ADroppedFolderBringsOnlyTheAccessorysTexts()
+        {
+            Files("Cool Hat v2/FBX/hat.fbx", "Cool Hat v2/Docs/notes.txt", "Cool Hat v2/README.md");
+            Assert.That(TextsOf("Cool Hat v2"), Is.EquivalentTo(new[] { "notes.txt", "README.md" }), "The hat's own folder.");
+            Files("Stuff/hat.fbx", "Stuff/diary.txt", "Stuff/Read me first.txt", "Stuff/Taxes/2026.txt", "Stuff/Taxes/readme.txt");
+            Assert.That(TextsOf("Stuff"), Is.EqualTo(new[] { "Read me first.txt" }), "A folder of anything: only the readme next to the item.");
+            Files("Downloads/hat.fbx", "Downloads/README.txt", "Downloads/Hat/hat.fbx", "Downloads/Hat/notes.txt");
+            Assert.That(TextsOf("Downloads"), Is.Empty, "A shared place as a whole.");
+            Assert.That(TextsOf("Downloads/Hat"), Is.EqualTo(new[] { "notes.txt" }), "The hat's own folder inside it.");
+        }
+
+        [Test] public void AnArchiveBringsItsTexts()
+        {
+            Files("Downloads/other.txt");
+            using (var archive = ZipFile.Open(Path.Combine(temp, "Downloads", "Item.zip"), ZipArchiveMode.Create))
+                foreach (var name in new[] { "Hat.fbx", "terms.txt" })
+                    using (var writer = new StreamWriter(archive.CreateEntry(name).Open())) writer.Write("x");
+            Assert.That(TextsOf("Downloads/Item.zip"), Is.EqualTo(new[] { "terms.txt" }));
+        }
+
+        // Dragged from the Project window: the item's folder or the one above, when it is named after it.
+        [Test] public void AnItemOfTheProjectBringsTheReadmeOfItsOwnFolder()
+        {
+            Files("Assets/README.txt", "Assets/Hat/README.txt", "Assets/Hat/Prefabs/Hat.prefab", "Assets/Models/Hat.prefab", "Assets/Models/list.txt", "todo.txt");
+            List<string> Texts(string path) => AccessoryImport.Expand(new[] { path }, temp.Replace('\\', '/'), Path.Combine(temp, "Staging")).docs.Select(d => d.name).ToList();
+            Assert.That(Texts("Assets/Hat/Prefabs/Hat.prefab"), Is.EqualTo(new[] { "README.txt" }));
+            Assert.That(Texts("Assets/Models/Hat.prefab"), Is.Empty, "A folder of models, and Assets itself.");
+        }
+
         // An OBJ finds its materials in the libraries it names and their images, relative to it: they are copied with it, in
         // the same layout. Absolute names, files outside the dropped folder and anything but libraries and images stay out.
         [Test] public void ObjIsCopiedWithItsMaterialLibraryAndImages()
