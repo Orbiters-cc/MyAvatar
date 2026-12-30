@@ -21,6 +21,7 @@ namespace Orbiters.MyAvatar.Editor.Expressions
         private readonly VisualElement hero;
         private IVisualElementScheduledItem pending;
         private string shown;
+        private bool attached;
 
         internal MenuSection(MyAvatar avatar) : base("Menu", card: false)
         {
@@ -31,7 +32,8 @@ namespace Orbiters.MyAvatar.Editor.Expressions
             hero = new VisualElement(); Body.Add(hero);
             ToolHero.Credit(Body, "Action Menu view from", "Gesture Manager", GestureManagerUrl,
                 "BlackStartX's Gesture Manager (MIT License): the Action Menu view is its radial menu.");
-            RegisterCallback<AttachToPanelEvent>(_ => { Subscribe(); Schedule(); });
+            // The constructor just looked: only a later attach (docked again) catches up on what changed meanwhile.
+            RegisterCallback<AttachToPanelEvent>(_ => { Subscribe(); if (attached) Schedule(); attached = true; });
             RegisterCallback<DetachFromPanelEvent>(_ => Unsubscribe());
             Refresh();
         }

@@ -431,6 +431,35 @@ namespace Orbiters.MyAvatar.Editor.Tests
             Assert.That(body.bones.Length, Is.EqualTo(3));
         }
 
+        [Test] public void AnEditUndoneBetweenRenderersDoesNotChangeTheCachedDensity()
+        {
+            var texture = Own(new Texture2D(8, 8));
+            var material = Own(new Material(Shader.Find("Standard")) { mainTexture = texture });
+            var mesh = Own(new Mesh
+            {
+                vertices = new[] { Vector3.zero, Vector3.right, Vector3.up },
+                uv = new[] { Vector2.zero, Vector2.right, Vector2.up },
+                triangles = new[] { 0, 1, 2 },
+            });
+            for (int i = 0; i < 2; i++)
+            {
+                var part = new GameObject("Board");
+                part.transform.SetParent(root.transform, false);
+                part.AddComponent<MeshFilter>().sharedMesh = mesh;
+                part.AddComponent<MeshRenderer>().sharedMaterial = material;
+            }
+            var parts = root.GetComponentsInChildren<MeshRenderer>();
+            using var steps = TextureDensity.Measure(settings, TextureMatching.Slots(settings)).GetEnumerator();
+            Assert.That(steps.MoveNext(), Is.True);
+            var next = parts.Single(r => r != steps.Current);
+            next.transform.localScale = Vector3.one * 3;
+            steps.MoveNext();
+            next.transform.localScale = Vector3.one;
+            Assert.That(steps.MoveNext(), Is.False);
+            var measured = TextureDensity.MetersPerTexture(settings, TextureMatching.Slots(settings));
+            Assert.That(measured[texture], Is.EqualTo(1f).Within(1e-3f));
+        }
+
         [Test] public void TexturesAreSizedFromWhatTheyCoverOnTheMesh()
         {
             // A one-meter square with the whole texture on it.
@@ -905,6 +934,108 @@ namespace Orbiters.MyAvatar.Editor.Tests
             shapes.AddBlendShapeFrame("Moving", 100, deltas, null, null);
             EditorUtility.SetDirty(shapes);
             Assert.That(DownloadSize.ShapeBytes(shapes)["Moving"], Is.GreaterThan(one), "The same shape, moving more vertices.");
+        }
+
+        // Unity's own count of a blendshape's offsets stands in for reading every vertex: the same count, whatever moves.
+        [Test] public void ShapeSizesAreThoseOfTheOffsetsReadWhole()
+        {
+            const int n = 300;
+            var mesh = Own(new Mesh { vertices = Enumerable.Range(0, n).Select(i => new Vector3(i % 17, i / 17, 0)).ToArray() });
+            mesh.triangles = Enumerable.Range(0, n - 2).SelectMany(i => new[] { i, i + 1, i + 2 }).ToArray();
+            mesh.RecalculateNormals(); mesh.RecalculateTangents();
+            Vector3[] Some(float size, int every) => Enumerable.Range(0, n).Select(i => i % every == 0 ? new Vector3(0, size, 0) : Vector3.zero).ToArray();
+            mesh.AddBlendShapeFrame("Position", 100, Some(1, 3), null, null);
+            mesh.AddBlendShapeFrame("Normal", 100, Some(0, 1), Some(1, 5), null);
+            mesh.AddBlendShapeFrame("Tangent", 100, Some(0, 1), null, Some(1, 7));
+            mesh.AddBlendShapeFrame("Tiny", 100, Some(1e-30f, 2), null, null);
+            mesh.AddBlendShapeFrame("Tiny and not", 100, Some(1e-30f, 2).Zip(Some(1, 9), (a, b) => a + b).ToArray(), Some(1e-7f, 4), null);
+            mesh.AddBlendShapeFrame("Nothing", 100, Some(0, 1), null, null);
+            mesh.AddBlendShapeFrame("Two frames", 50, Some(.5f, 2), null, null);
+            mesh.AddBlendShapeFrame("Two frames", 100, Some(1, 4), null, null);
+            var sizes = DownloadSize.ShapeBytes(mesh);
+            for (int shape = 0; shape < mesh.blendShapeCount; shape++)
+            {
+                long bytes = 0;
+                for (int frame = 0; frame < mesh.GetBlendShapeFrameCount(shape); frame++)
+                {
+                    var v = new Vector3[n]; var normal = new Vector3[n]; var tangent = new Vector3[n];
+                    mesh.GetBlendShapeFrameVertices(shape, frame, v, normal, tangent);
+                    bytes += Enumerable.Range(0, n).Count(i => v[i].sqrMagnitude > 0f || normal[i].sqrMagnitude > 0f || tangent[i].sqrMagnitude > 0f) * 40L + 64;
+                }
+                Assert.That(sizes[mesh.GetBlendShapeName(shape)], Is.EqualTo(bytes), mesh.GetBlendShapeName(shape));
+            }
+        }
+
+        // The estimate runs over many frames: an avatar edited meanwhile, then as it was again (an Undo), never gets the
+        // measure that is partly of the edit.
+        [Test] public void AnAvatarEditedWhileItIsMeasuredIsMeasuredAgain()
+        {
+            var skin = Skinned("Body");
+            settings.uploadOptimization.level = OptimizationLevel.Small;
+            int told = 0;
+            Assert.That(OptimizationEstimate.Get(settings, settings.uploadOptimization.Passes, () => told++), Is.Null);
+            OptimizationEstimate.Step(false);
+            skin.transform.localScale = Vector3.one * 3f;
+            OptimizationEstimate.Finish();
+            Assert.That(told, Is.EqualTo(1), "Whoever waits asks again.");
+            skin.transform.localScale = Vector3.one;
+            Assert.That(OptimizationEstimate.Get(settings, settings.uploadOptimization.Passes, null), Is.Null);
+            FinishKeepingTheKey();
+            Assert.That(OptimizationEstimate.Get(settings, settings.uploadOptimization.Passes, null)?.Error, Is.Null);
+        }
+
+        // What a click opens comes first; the clicks over, the estimate finishes by itself.
+        [UnityTest] public IEnumerator TheEstimateWaitsForTheClicksToStop()
+        {
+            Skinned("Body");
+            settings.uploadOptimization.level = OptimizationLevel.Small;
+            var selected = Selection.objects;
+            var targets = new[] { Own(new GameObject("One")), Own(new GameObject("Two")) };
+            try
+            {
+                Selection.activeGameObject = targets[0];
+                yield return null;
+                bool done = false;
+                OptimizationEstimate.Get(settings, settings.uploadOptimization.Passes, () => done = true);
+                double start = EditorApplication.timeSinceStartup, clicked = start;
+                for (int i = 1; EditorApplication.timeSinceStartup - start < 1; )
+                {
+                    if (EditorApplication.timeSinceStartup - clicked > .1) { clicked = EditorApplication.timeSinceStartup; Selection.activeGameObject = targets[i++ % 2]; }
+                    yield return null;
+                }
+                Assert.That(done, Is.False, "Nothing is measured between two clicks.");
+                for (double until = EditorApplication.timeSinceStartup + 20; !done && EditorApplication.timeSinceStartup < until;) yield return null;
+                Assert.That(done, Is.True);
+            }
+            finally { Selection.objects = selected; }
+        }
+
+        // The alpha of each texture is measured once, in a step of its own, and kept.
+        [Test] public void AlphaIsMeasuredATextureAStep()
+        {
+            string folder = Folder();
+            var quad = new GameObject("Board"); quad.transform.SetParent(root.transform, false);
+            var materials = new List<Material>();
+            // How many of its texels are cut out. An alpha opaque all over is told from the file, without a measure.
+            foreach (var (name, cut) in new[] { ("Cutout", 640), ("Corner", 8), ("Opaque", 0) })
+            {
+                var image = Own(new Texture2D(64, 64));
+                image.SetPixels32(Enumerable.Range(0, 64 * 64).Select(i => new Color32(200, 100, 50, (byte)(i < cut ? 0 : 255))).ToArray());
+                File.WriteAllBytes(folder + "/" + name + ".png", image.EncodeToPNG());
+                AssetDatabase.ImportAsset(folder + "/" + name + ".png", ImportAssetOptions.ForceSynchronousImport);
+                var material = Own(new Material(Shader.Find("Standard")));
+                material.mainTexture = AssetDatabase.LoadAssetAtPath<Texture2D>(folder + "/" + name + ".png");
+                materials.Add(material);
+            }
+            quad.AddComponent<MeshRenderer>().sharedMaterials = materials.ToArray();
+            var slots = TextureMatching.Slots(settings);
+            Assert.That(TextureOptimization.MeasureAlpha(slots).Select(t => t.name), Is.EqualTo(new[] { "Cutout", "Corner" }));
+            TextureOptimization.ForgetCaches();
+            Assert.That(TextureOptimization.MeasureAlpha(slots), Is.Empty, "Read back from the file.");
+            var states = TextureOptimization.States(settings, false, false, true, slots);
+            Assert.That(states[materials[0].mainTexture].AlphaUsed, Is.True);
+            Assert.That(states[materials[1].mainTexture].AlphaUsed, Is.True);
+            Assert.That(states[materials[2].mainTexture].AlphaUsed, Is.False);
         }
 
         // A mesh two skinned renderers show uploads with the blendshapes either of them keeps.

@@ -650,9 +650,22 @@ namespace Orbiters.MyAvatar.Editor.Optimization
         private static IEnumerable<Mesh> Sizing(Mesh mesh, Dictionary<string, long> result)
         {
             int n = mesh.vertexCount;
-            var dv = new Vector3[n]; var dn = new Vector3[n]; var dt = new Vector3[n];
+            Vector3[] dv = null, dn = null, dt = null;
             for (int shape = 0; shape < mesh.blendShapeCount; shape++)
             {
+                // Unity keeps the offsets as we count them, only the vertices a frame moves, and knows where a one-frame
+                // shape's lie: read whole only where that says nothing (no offsets, several frames).
+                if (mesh.GetBlendShapeFrameCount(shape) == 1)
+                {
+                    var stored = mesh.GetBlendShapeBufferRange(shape);
+                    if (stored.endIndex >= stored.startIndex && stored.endIndex - stored.startIndex < n)
+                    {
+                        result[mesh.GetBlendShapeName(shape)] = (stored.endIndex - stored.startIndex + 1L) * 40 + 64;
+                        yield return mesh;
+                        continue;
+                    }
+                }
+                if (dv == null) { dv = new Vector3[n]; dn = new Vector3[n]; dt = new Vector3[n]; }
                 long bytes = 0;
                 for (int frame = 0; frame < mesh.GetBlendShapeFrameCount(shape); frame++)
                 {

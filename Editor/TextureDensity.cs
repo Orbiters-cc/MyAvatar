@@ -87,41 +87,56 @@ namespace Orbiters.MyAvatar.Editor
 
         internal static Dictionary<Texture, float> MetersPerTexture(MyAvatar avatar, List<TextureSlot> slots)
         {
+            if (Cache.TryGetValue(avatar.GetInstanceID(), out var cached) && cached.Key == TextureOptimization.ChangeKey(avatar)) return cached.Meters;
+            var result = new Dictionary<Texture, float>();
+            foreach (var _ in Measure(avatar, slots, result)) { }
+            return result;
+        }
+
+        /// <summary>
+        /// The same, yielding between renderers after the frame budget. Once every step ran, <see cref="MetersPerTexture"/>
+        /// answers at once, unless the avatar changed meanwhile. No step when it is measured already.
+        /// </summary>
+        internal static IEnumerable<Renderer> Measure(MyAvatar avatar, List<TextureSlot> slots, Dictionary<Texture, float> result = null, double milliseconds = 0)
+        {
             string key = TextureOptimization.ChangeKey(avatar);
             int id = avatar.GetInstanceID();
-            if (Cache.TryGetValue(id, out var cached) && cached.Key == key) return cached.Meters;
-            var result = new Dictionary<Texture, float>();
-            var geometry = new Dictionary<Renderer, (List<Vector3> World, List<Vector2> Uv, Mesh Mesh)>();
+            if (Cache.TryGetValue(id, out var cached) && cached.Key == key) yield break;
+            // A synchronous call cannot change between renderers. Only the estimate yields.
+            var watch = result == null ? System.Diagnostics.Stopwatch.StartNew() : null;
+            result ??= new Dictionary<Texture, float>();
+            var uses = new List<(Texture Texture, float Repeat, Renderer Renderer, int Index)>();
+            foreach (var slot in slots.Where(s => s.existing && !ViewMapped(s.property + " " + s.description)))
+            {
+                var tiling = slot.material && slot.material.HasProperty(slot.property) ? slot.material.GetTextureScale(slot.property) : Vector2.one;
+                float repeat = Mathf.Abs(tiling.x * tiling.y);
+                if (repeat < 1e-6f) continue;
+                foreach (var (renderer, index) in slot.parts) if (renderer) uses.Add((slot.existing, repeat, renderer, index));
+            }
             // Each submesh is measured once, whatever number of slots show it.
             var areas = new Dictionary<(Renderer, int), (float World, float Uv)>();
-            try
+            foreach (var parts in uses.GroupBy(u => u.Renderer, u => u.Index))
             {
-                foreach (var slot in slots.Where(s => s.existing && !ViewMapped(s.property + " " + s.description)))
-                {
-                    var tiling = slot.material && slot.material.HasProperty(slot.property) ? slot.material.GetTextureScale(slot.property) : Vector2.one;
-                    float repeat = Mathf.Abs(tiling.x * tiling.y);
-                    if (repeat < 1e-6f) continue;
-                    foreach (var (renderer, index) in slot.parts)
-                    {
-                        if (!renderer) continue;
-                        if (!geometry.TryGetValue(renderer, out var shape)) geometry[renderer] = shape = Geometry(renderer);
-                        if (shape.Mesh == null || index >= shape.Mesh.subMeshCount || shape.Uv.Count != shape.World.Count) continue;
-                        if (!areas.TryGetValue((renderer, index), out var area)) areas[(renderer, index)] = area = Areas(shape.Mesh, index, shape.World, shape.Uv);
-                        var (world, uv) = area;
-                        if (world <= 1e-8f || uv <= 1e-8f) continue;
-                        float meters = Mathf.Sqrt(world / (uv * repeat));
-                        if (!result.TryGetValue(slot.existing, out float most) || meters > most) result[slot.existing] = meters;
-                    }
-                }
+                if (!parts.Key) continue;
+                Areas(parts.Key, parts.Distinct(), areas);
+                if (watch == null || watch.Elapsed.TotalMilliseconds < milliseconds) continue;
+                yield return parts.Key;
+                // Check on every resume, not just at the end. An edit followed by Undo could
+                // otherwise leave one renderer measured at the wrong scale under the original key.
+                if (!avatar || TextureOptimization.ChangeKey(avatar) != key) yield break;
+                watch.Restart();
             }
-            finally
+            foreach (var use in uses)
             {
-                foreach (var shape in geometry.Values) if (shape.Mesh != null && shape.World != null && shape.Mesh.name == Baked) UnityEngine.Object.DestroyImmediate(shape.Mesh);
+                if (!areas.TryGetValue((use.Renderer, use.Index), out var area)) continue;
+                var (world, uv) = area;
+                if (world <= 1e-8f || uv <= 1e-8f) continue;
+                float meters = Mathf.Sqrt(world / (uv * use.Repeat));
+                if (!result.TryGetValue(use.Texture, out float most) || meters > most) result[use.Texture] = meters;
             }
             // Avatars gone since (an upload's build copy) leave the cache.
             foreach (int gone in Cache.Keys.Where(k => k != id && EditorUtility.InstanceIDToObject(k) == null).ToList()) Cache.Remove(gone);
             Cache[id] = (key, result);
-            return result;
         }
 
         private const string Baked = "My Avatar density bake";
@@ -153,8 +168,24 @@ namespace Orbiters.MyAvatar.Editor
             return (world, uvs, mesh);
         }
 
+        // Surface and UV areas of the triangles of each of the renderer's submeshes asked for.
+        private static void Areas(Renderer renderer, IEnumerable<int> submeshes, Dictionary<(Renderer, int), (float World, float Uv)> areas)
+        {
+            var shape = Geometry(renderer);
+            try
+            {
+                if (shape.Mesh == null || shape.Uv.Count != shape.World.Count) return;
+                // Arrays: a list checks itself at each of a body's million reads.
+                var world = shape.World.ToArray();
+                var uv = shape.Uv.ToArray();
+                foreach (int submesh in submeshes)
+                    if (submesh < shape.Mesh.subMeshCount) areas[(renderer, submesh)] = Areas(shape.Mesh, submesh, world, uv);
+            }
+            finally { if (renderer is SkinnedMeshRenderer && shape.Mesh != null) UnityEngine.Object.DestroyImmediate(shape.Mesh); }
+        }
+
         // Surface and UV areas of one submesh's triangles.
-        private static (float World, float Uv) Areas(Mesh mesh, int submesh, List<Vector3> world, List<Vector2> uv)
+        private static (float World, float Uv) Areas(Mesh mesh, int submesh, Vector3[] world, Vector2[] uv)
         {
             if (mesh.GetTopology(submesh) != MeshTopology.Triangles) return (0f, 0f);
             var indices = mesh.GetIndices(submesh);
