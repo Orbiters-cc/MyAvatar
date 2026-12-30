@@ -184,29 +184,57 @@ namespace Orbiters.MyAvatar.Editor
         // to repeat for each texture after every script reload.
         private const string AlphaCacheFile = "alpha-cache.json";
         private static Dictionary<string, bool> alphaCache;
+        // Whether it holds measures not written yet.
+        private static bool alphaMeasured;
 
         internal static Dictionary<Texture2D, bool> AlphaUsed(IEnumerable<(Texture2D texture, TextureImporter importer)> textures)
         {
             var result = new Dictionary<Texture2D, bool>();
-            alphaCache ??= LibraryStore.Read<Dictionary<string, bool>>(AlphaCacheFile);
-            bool measured = false;
-            foreach (var (texture, importer) in textures)
-            {
-                string key = texture.imageContentsHash.ToString();
-                if (importer.alphaSource == TextureImporterAlphaSource.None || importer.alphaSource == TextureImporterAlphaSource.FromInput && !importer.DoesSourceTextureHaveAlpha() ||
-                    texture.format == TextureFormat.DXT1 || texture.format == TextureFormat.DXT1Crunched || !GraphicsFormatUtility.HasAlphaChannel(texture.graphicsFormat)) result[texture] = false;
-                else if (alphaCache.TryGetValue(key, out bool used)) result[texture] = used;
-                else if (QualitySettings.streamingMipmapsActive && texture.streamingMipmaps && texture.loadedMipmapLevel > 0) result[texture] = true;
-                else { result[texture] = alphaCache[key] = TextureAnalysis.UsesAlpha(texture); measured = true; }
-            }
-            if (measured) SaveAlpha();
+            foreach (var (texture, importer) in textures) result[texture] = AlphaUsed(texture, importer, out _);
+            SaveAlpha();
             return result;
         }
 
-        private static void SaveAlpha() => LibraryStore.Write(AlphaCacheFile, alphaCache.Skip(Math.Max(0, alphaCache.Count - 4096)).ToDictionary(p => p.Key, p => p.Value));
+        /// <summary>
+        /// Measures the alpha <see cref="States"/> will ask for, one texture a step (each read back from the GPU takes some
+        /// milliseconds). No step for those known already.
+        /// </summary>
+        internal static IEnumerable<Texture> MeasureAlpha(List<TextureSlot> slots)
+        {
+            foreach (var group in slots.Where(s => s.existing).GroupBy(s => s.existing).ToList())
+            {
+                // Gone between two steps.
+                if (!group.Key) continue;
+                var importer = ImporterOf(group.Key);
+                if (!Changeable(group, importer) || importer.textureType == TextureImporterType.NormalMap) continue;
+                AlphaUsed((Texture2D)group.Key, importer, out bool measured);
+                if (measured) yield return group.Key;
+            }
+            SaveAlpha();
+        }
+
+        private static bool AlphaUsed(Texture2D texture, TextureImporter importer, out bool measured)
+        {
+            measured = false;
+            alphaCache ??= LibraryStore.Read<Dictionary<string, bool>>(AlphaCacheFile);
+            if (importer.alphaSource == TextureImporterAlphaSource.None || importer.alphaSource == TextureImporterAlphaSource.FromInput && !importer.DoesSourceTextureHaveAlpha() ||
+                texture.format == TextureFormat.DXT1 || texture.format == TextureFormat.DXT1Crunched || !GraphicsFormatUtility.HasAlphaChannel(texture.graphicsFormat)) return false;
+            string key = texture.imageContentsHash.ToString();
+            if (alphaCache.TryGetValue(key, out bool used)) return used;
+            if (QualitySettings.streamingMipmapsActive && texture.streamingMipmaps && texture.loadedMipmapLevel > 0) return true;
+            measured = alphaMeasured = true;
+            return alphaCache[key] = TextureAnalysis.UsesAlpha(texture);
+        }
+
+        private static void SaveAlpha()
+        {
+            if (!alphaMeasured) return;
+            alphaMeasured = false;
+            LibraryStore.Write(AlphaCacheFile, alphaCache.Skip(Math.Max(0, alphaCache.Count - 4096)).ToDictionary(p => p.Key, p => p.Value));
+        }
 
         /// <summary>Reads the alpha cache from <see cref="LibraryStore"/> again (tests point it at a folder of their own).</summary>
-        internal static void ForgetCaches() => alphaCache = null;
+        internal static void ForgetCaches() { alphaCache = null; alphaMeasured = false; }
 
         // ---- Platforms ----------------------------------------------------------------------------------------
 
@@ -264,9 +292,7 @@ namespace Orbiters.MyAvatar.Editor
                 // Its importer looked up once for its memory, whether it may change and its build format and size.
                 var importer = ImporterOf(texture);
                 var state = states[texture] = new TextureState { Before = BuildBytes(texture, importer, mobile), Width = texture.width, Height = texture.height };
-                if (!Compressible(importer) ||
-                    group.Any(s => Exclusion(importer.assetPath, texture.name, s.property + " " + s.description, texture.width, texture.height) != null))
-                    continue;
+                if (!Changeable(group, importer)) continue;
                 state.Changeable = true;
                 state.Normal = importer.textureType == TextureImporterType.NormalMap;
                 state.Linear = !importer.sRGBTexture;
@@ -292,6 +318,10 @@ namespace Orbiters.MyAvatar.Editor
             }
             return states;
         }
+
+        // Whether an upload may change a texture, by its importer and the slots showing it.
+        private static bool Changeable(IGrouping<Texture, TextureSlot> slots, TextureImporter importer) => Compressible(importer) &&
+            !slots.Any(s => Exclusion(importer.assetPath, slots.Key.name, s.property + " " + s.description, slots.Key.width, slots.Key.height) != null);
 
         /// <summary>
         /// The copy a texture gets under <paramref name="passes"/> (sharp from <paramref name="sharpFrom"/> meters), for a PC or

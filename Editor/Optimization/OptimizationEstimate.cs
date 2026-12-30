@@ -82,8 +82,12 @@ namespace Orbiters.MyAvatar.Editor.Optimization
             public readonly HashSet<string> Waiting = new HashSet<string>(StringComparer.Ordinal);
             /// <summary>The hidden copy being put through the upload's changes, a few of them per editor frame.</summary>
             public Copying Copying;
-            /// <summary>The avatar as it is, read over several frames: its surfaces measured, its counts, the animations it read.</summary>
-            public bool Surfaces, Sized;
+            /// <summary>What the textures' plans and the rank's facts read, measured over several frames: the surface each texture
+            /// covers (every mesh baked) and which textures use their alpha.</summary>
+            public IEnumerator<Renderer> Surfaces;
+            public IEnumerator<Texture> Alpha;
+            /// <summary>The avatar as it is, read over several frames: its counts, the animations it read.</summary>
+            public bool Sized;
             public IEnumerator<Mesh> Sizing;
             public Measured Reading;
             public readonly List<EditorCurveBinding> Bindings = new List<EditorCurveBinding>();
@@ -411,10 +415,14 @@ namespace Orbiters.MyAvatar.Editor.Optimization
         private const double MeasureMilliseconds = 12d;
         // While every job waits on live edits, they are asked again this often, not every frame.
         private const double PausedLook = .25;
+        // What a click opens is drawn first: the jobs go on once the selection has stayed this long.
+        private const double AfterSelection = .3;
+        private static double selectedAt = double.NegativeInfinity;
 
         private static void Tick()
         {
-            if (EditorApplication.timeSinceStartup < state.PausedUntil) return;
+            double now = EditorApplication.timeSinceStartup;
+            if (now < state.PausedUntil || now - selectedAt < AfterSelection) return;
             Step(waitForLiveEdits: true);
         }
 
@@ -443,7 +451,7 @@ namespace Orbiters.MyAvatar.Editor.Optimization
         }
 
         // One step of one job (see Next) per editor frame.
-        private static void Step(bool waitForLiveEdits)
+        internal static void Step(bool waitForLiveEdits)
         {
             var running = state.Running;
             // Measures every estimate started land, also those of estimates replaced since (the next ones reuse them).
@@ -471,8 +479,11 @@ namespace Orbiters.MyAvatar.Editor.Optimization
                         // Planned again only when the textures, what shows them or their settings changed.
                         if (cached.TexturesKey != job.Parts.Textures)
                         {
+                            // What they read first, then each platform's plan on a frame of its own.
+                            if (!TexturesMeasured(job, (job.Passes & OptimizationPasses.ResizeTextures) != 0)) return;
+                            if (job.PcTextures == null) { job.PcTextures = TextureOptimization.Build(job.Avatar, false); return; }
                             cached.TexturesKey = null;
-                            cached.PcTextures = TextureOptimization.Build(job.Avatar, false);
+                            cached.PcTextures = job.PcTextures;
                             cached.QuestTextures = TextureOptimization.Build(job.Avatar, true);
                             cached.TexturesKey = job.Parts.Textures;
                         }
@@ -511,15 +522,10 @@ namespace Orbiters.MyAvatar.Editor.Optimization
                     // The avatar as it is: measured again only when it changed, whatever the settings.
                     if (cached.NowKey != job.Parts.Now)
                     {
-                        // A part a frame: the surface each texture covers (every mesh baked), the avatar's counts and
-                        // download, then the facts a rank plan works from.
+                        // A part a frame: what its textures cover and use, the avatar's counts and download, then the facts
+                        // a rank plan works from.
                         cached.NowKey = null;
-                        if (!job.Surfaces)
-                        {
-                            TextureDensity.MetersPerTexture(job.Avatar, TextureMatching.Slots(job.Avatar));
-                            job.Surfaces = true;
-                            return;
-                        }
+                        if (!TexturesMeasured(job, true)) return;
                         if (!job.Sized)
                         {
                             job.Sizing ??= DownloadSize.SizeShapes(root).GetEnumerator();
@@ -587,10 +593,43 @@ namespace Orbiters.MyAvatar.Editor.Optimization
             }
         }
 
+        // Measures what the textures' plans read, a few milliseconds a frame; true once there is nothing left to measure.
+        private static bool TexturesMeasured(Job job, bool surfaces)
+        {
+            if (surfaces)
+            {
+                job.Surfaces ??= TextureDensity.Measure(job.Avatar, TextureMatching.Slots(job.Avatar)).GetEnumerator();
+                if (!Ran(job.Surfaces)) return false;
+            }
+            job.Alpha ??= TextureOptimization.MeasureAlpha(TextureMatching.Slots(job.Avatar)).GetEnumerator();
+            return Ran(job.Alpha);
+        }
+
+        // Runs steps for the time a frame has; true when none was left (a frame that ran some does nothing else).
+        private static bool Ran<T>(IEnumerator<T> steps)
+        {
+            var watch = System.Diagnostics.Stopwatch.StartNew();
+            bool any = false;
+            while (steps.MoveNext())
+            {
+                any = true;
+                if (watch.Elapsed.TotalMilliseconds >= MeasureMilliseconds) return false;
+            }
+            return !any;
+        }
+
         private static void Finished(int id, Job job)
         {
             DownloadSize.SaveMeasures();
             state.Running.Remove(id);
+            // Changed while it was measured (it may have waited a while for the clicks to stop): some of it is the avatar as
+            // it was. Not kept, so whoever shows it asks for it as it is now.
+            if (job.Result.Error == null && job.Avatar && Key(job.Avatar, job.Passes) != job.Key)
+            {
+                state.Parts.Remove(id);
+                Report(job);
+                return;
+            }
             state.Done[id] = (job.Key, job.Result);
             if (job.Result.Error == null) state.Last[id] = job.Result;
             if (job.Result.Error == null && !job.Result.Partial)
@@ -608,6 +647,11 @@ namespace Orbiters.MyAvatar.Editor.Optimization
                 state.Earlier.Remove(gone);
                 state.Parts.Remove(gone);
             }
+            Report(job);
+        }
+
+        private static void Report(Job job)
+        {
             foreach (var callback in job.Ready)
                 try { callback(); } catch (Exception ex) { Debug.LogException(ex); }
         }
@@ -986,7 +1030,11 @@ namespace Orbiters.MyAvatar.Editor.Optimization
             asset is UnityEditor.Animations.AnimatorTransitionBase || asset is AvatarMask || asset is Mesh);
 
         [InitializeOnLoadMethod]
-        private static void WatchEdits() => ObjectChangeEvents.changesPublished += Published;
+        private static void WatchEdits()
+        {
+            ObjectChangeEvents.changesPublished += Published;
+            Selection.selectionChanged += () => selectedAt = EditorApplication.timeSinceStartup;
+        }
 
         private static void Published(ref ObjectChangeEventStream stream)
         {
