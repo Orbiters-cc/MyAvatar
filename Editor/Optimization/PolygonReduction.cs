@@ -131,6 +131,11 @@ namespace Orbiters.MyAvatar.Editor.Optimization
         /// <summary>Whether meshes are being simplified in the background for an estimate.</summary>
         internal static bool Measuring => state.Running.Count > 0;
 
+        /// <summary>Whether the avatar shows a mesh large enough to simplify that scripts can't read yet (its model's Read/Write is off).</summary>
+        internal static bool Unread(GameObject root) => root.GetComponentsInChildren<Renderer>(true)
+            .Where(r => r is SkinnedMeshRenderer || r is MeshRenderer).Select(MeshOptimization.MeshOf)
+            .Any(m => m != null && !m.isReadable && Triangles(m) >= MinTriangles);
+
         /// <summary>How many meshes the runs and the cache hold (tests).</summary>
         internal static int HeldCount => state.Held.Count;
 
@@ -161,6 +166,9 @@ namespace Orbiters.MyAvatar.Editor.Optimization
                 if (mesh == null || mesh.vertexCount == 0) continue;
                 int before = Triangles(mesh);
                 if (before < MinTriangles) continue;
+                // A model without Read/Write can't be read by scripts: the estimate leaves it whole until VrchatImportSettings
+                // (or the user) has changed that, which imports a new mesh and measures again (its card says so: Unread).
+                if (background && !mesh.isReadable) continue;
                 Mesh simplified;
                 try
                 {
