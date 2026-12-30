@@ -623,6 +623,18 @@ namespace Orbiters.MyAvatar.Editor.Tests
             finally { PolygonReduction.UseOldMeshiaSimplifier = true; }
         }
 
+        // Selecting an avatar no longer turns a new model's Read/Write on: its estimate must not read (and log errors about)
+        // a mesh scripts can't read yet. Any error logged fails the test.
+        [Test] public void AnEstimateLeavesOutAMeshThatCannotBeReadYet()
+        {
+            var mesh = Plane("Unreadable", 32).sharedMesh;
+            mesh.UploadMeshData(true);
+            Assert.That(mesh.isReadable, Is.False);
+            PolygonReduction.Reduce(new Toolkit.Editor.VRChat.Optimization.AvatarUsage(root), 1f, new List<Mesh>(), background: true);
+            Assert.That(PolygonReduction.Measuring, Is.False);
+            Assert.That(PolygonReduction.Unread(root), Is.True, "Its card says that it is not measured yet.");
+        }
+
         // The budget is measured on the avatar through the bones' bind poses: a mesh switched off at rest, or with a culling
         // box a tool enlarged (Modular Avatar's Mesh Settings), loses the same polygons.
         [Test] public void FewerPolygonsDontDependOnBoundsOrBeingShown()
@@ -666,18 +678,6 @@ namespace Orbiters.MyAvatar.Editor.Tests
             Changed("weights", m => m.boneWeights = m.boneWeights.Select(_ => new BoneWeight { boneIndex0 = 1, weight0 = 1 }).ToArray());
             Changed("bind poses", m => m.bindposes = new[] { Matrix4x4.identity, Matrix4x4.Translate(Vector3.up) });
             Changed("blendshape offsets", m => { m.ClearBlendShapes(); m.AddBlendShapeFrame("Smile", 100, smile.Select(d => d * 2f).ToArray(), null, null); });
-        }
-
-        // Selecting an avatar no longer turns a new model's Read/Write on: its estimate must not read (and log errors about)
-        // a mesh scripts can't read yet. Any error logged fails the test.
-        [Test] public void AnEstimateLeavesOutAMeshThatCannotBeReadYet()
-        {
-            var mesh = Plane("Unreadable", 32).sharedMesh;
-            mesh.UploadMeshData(true);
-            Assert.That(mesh.isReadable, Is.False);
-            PolygonReduction.Reduce(new Toolkit.Editor.VRChat.Optimization.AvatarUsage(root), 1f, new List<Mesh>(), background: true);
-            Assert.That(PolygonReduction.Measuring, Is.False);
-            Assert.That(PolygonReduction.Unread(root), Is.True, "Its card says that it is not measured yet.");
         }
 
         // More large meshes than the cache's usual size: once each is simplified, the next estimate finds them all.
