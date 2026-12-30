@@ -185,6 +185,7 @@ namespace Orbiters.MyAvatar.Editor
                 try { AssetDatabase.StopAssetEditing(); }
                 finally { foreach (string path in tried) Tried.Add(path); }
             }
+            recheck |= !done.Empty;
             return done;
         }
 
@@ -455,14 +456,27 @@ namespace Orbiters.MyAvatar.Editor
                 var avatar = selected.GetComponentInChildren<MyAvatar>(true);
                 if (!avatar) return;
                 Orbiters.Toolkit.Editor.EditorChangeBus.Flush();
-                if (!changedSince && lookedAt == avatar.GetInstanceID() && now - lookedWhen < LookAgain) return;
-                changedSince = false; lookedAt = avatar.GetInstanceID(); lookedWhen = now;
-                FixForSdk(selected);
+                if (changedSince || lookedAt != avatar.GetInstanceID() || now - lookedWhen >= LookAgain)
+                {
+                    changedSince = false; lookedAt = avatar.GetInstanceID(); lookedWhen = now;
+                    FixForSdk(selected);
+                }
+                if (recheck) Recheck(builder);
             }
             catch (Exception)
             {
                 // A destroyed avatar or a closing panel: looked at again shortly.
             }
+        }
+
+        // The SDK's panel lists its alerts when it opens and after a change in the scene; a file imported again is none. After a
+        // fix it is asked to look again, or it goes on showing an alert whose files are fine.
+        private static bool recheck;
+
+        private static void Recheck(IVRCSdkAvatarBuilderApi builder)
+        {
+            recheck = false;
+            (builder.GetType().GetProperty("OnShouldRevalidate")?.GetValue(builder) as EventHandler)?.Invoke(builder, EventArgs.Empty);
         }
 
         private static bool Writable(string path) => path.StartsWith("Assets/", StringComparison.Ordinal);
