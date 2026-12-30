@@ -19,7 +19,7 @@ namespace Orbiters.MyAvatar.Editor
         private readonly VisualElement body;
         private readonly Label chip, note, detail;
         private readonly Button askFirst, fix;
-        private IVisualElementScheduledItem pending;
+        private IVisualElementScheduledItem pending, fixing;
         private VrchatImportSettings.Plan plan = new VrchatImportSettings.Plan();
 
         internal ImportSettingsSection(MyAvatar avatar)
@@ -69,6 +69,8 @@ namespace Orbiters.MyAvatar.Editor
 
         private void Unsubscribe()
         {
+            fixing?.Pause(); fixing = null;
+            fix.SetEnabled(true);
             changes?.Dispose(); changes = null; EditorApplication.projectChanged -= ProjectChanged;
             OrbitersFeatures.Changed -= FeatureChanged; VrchatImportSettings.Fixed -= FixedElsewhere;
         }
@@ -115,12 +117,20 @@ namespace Orbiters.MyAvatar.Editor
             chip.EnableInClassList("materials-card__chip--todo", false);
             fix.SetEnabled(false);
             pending?.Pause();
-            pending = schedule.Execute(() =>
+            var offered = plan;
+            fixing = schedule.Execute(() =>
             {
-                var done = VrchatImportSettings.FixShown(avatar, plan);
-                if (!done.Empty && avatar) VrchatImportSettings.FixedNotes[avatar.GetInstanceID()] = "Fixed: " + done.Describe() + ".";
-                fix.SetEnabled(true);
-                Refresh();
+                try
+                {
+                    var done = VrchatImportSettings.FixShown(avatar, offered);
+                    if (!done.Empty && avatar) VrchatImportSettings.FixedNotes[avatar.GetInstanceID()] = "Fixed: " + done.Describe() + ".";
+                }
+                finally
+                {
+                    fixing = null;
+                    fix.SetEnabled(true);
+                    Refresh();
+                }
             }).StartingIn(30);
         }
     }

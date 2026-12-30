@@ -95,32 +95,34 @@ namespace Orbiters.MyAvatar.Editor.Tests
         [UnityTest]
         public IEnumerator SelectingAnAvatarImportsAndWritesNothing()
         {
-            var (root, _) = Avatar(EditorSceneManager.GetActiveScene(), Model("Body"), Texture("Skin", mips: true));
+            var (root, avatar) = Avatar(EditorSceneManager.GetActiveScene(), Model("Body"), Texture("Skin", mips: true));
             var before = Files();
             Imports.Paths.Clear();
-            var inspector = (EditorWindow)Own(ScriptableObject.CreateInstance(typeof(UnityEditor.Editor).Assembly.GetType("UnityEditor.InspectorWindow")));
-            const BindingFlags members = BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public;
-            var showMode = typeof(EditorWindow).Assembly.GetType("UnityEditor.ShowMode");
-            inspector.position = new Rect(-32000, -32000, 430, 1600);
-            typeof(EditorWindow).GetMethod("ShowPopupWithMode", members, null, new[] { showMode, typeof(bool) }, null)
-                .Invoke(inspector, new[] { Enum.Parse(showMode, "PopupMenu"), (object)false });
             var selected = Selection.objects;
             try
             {
                 Selection.activeGameObject = root;
-                // Also past what the card and the watch of VRChat's panel look at a little later.
-                string chip = null;
-                for (double until = EditorApplication.timeSinceStartup + 5; EditorApplication.timeSinceStartup < until;)
+                // Mount the actual custom inspector on the fixture panel. Creating a second native
+                // InspectorWindow can crash Unity 2022.3 during a batch repaint after other tests.
+                var editor = UnityEditor.Editor.CreateEditor(avatar);
+                try
                 {
-                    typeof(EditorWindow).GetMethod("RepaintImmediately", members).Invoke(inspector, null);
-                    chip = inspector.rootVisualElement.Q<ImportSettingsSection>()?.Q<Label>(className: "optimize-card__chip")?.text ?? chip;
-                    yield return null;
+                    var inspector = editor.CreateInspectorGUI();
+                    using var panel = new TestPanel(inspector);
+                    // Also past what the card and the watch of VRChat's panel look at a little later.
+                    string chip = null;
+                    for (double until = EditorApplication.timeSinceStartup + 5; EditorApplication.timeSinceStartup < until;)
+                    {
+                        chip = inspector.Q<ImportSettingsSection>()?.Q<Label>(className: "optimize-card__chip")?.text ?? chip;
+                        yield return null;
+                    }
+                    Assert.That(Imports.Paths, Is.Empty, "nothing is imported");
+                    Assert.That(Files(), Is.EqualTo(before), "no file changes");
+                    Assert.That(chip, Is.EqualTo("2 to fix"), "the card found them");
                 }
-                Assert.That(Imports.Paths, Is.Empty, "nothing is imported");
-                Assert.That(Files(), Is.EqualTo(before), "no file changes");
-                Assert.That(chip, Is.EqualTo("2 to fix"), "the card found them");
+                finally { UnityEngine.Object.DestroyImmediate(editor); }
             }
-            finally { Selection.objects = selected; inspector.Close(); }
+            finally { Selection.objects = selected; }
         }
 
         // In the background a few files at a time, the import settings end up as the Fix button's; somebody back at Unity
@@ -162,8 +164,66 @@ namespace Orbiters.MyAvatar.Editor.Tests
             var left = VrchatImportSettings.Inspect(root);
             Assert.That(left.StreamingMips, Is.EqualTo(new[] { skin }));
             Assert.That(VrchatImportSettings.Await(avatar, left), Is.False, "not by itself after a cancel");
+            VrchatImportSettings.FixForSdk(root, (at, of) => throw new AssertionException("A cancelled fix reopened."));
             Assert.That(VrchatImportSettings.FixShown(avatar, left, (at, of) => false).StreamingMips, Is.EqualTo(new[] { skin }));
             Assert.That(VrchatImportSettings.Inspect(root).Empty, Is.True);
+        }
+
+        [Test]
+        public void AChangedAvatarDoesNotFixTheOldTextureAfterTheModel()
+        {
+            string model = Model("Body"), skin = Texture("Skin", mips: true);
+            var (root, avatar) = Avatar(scene, model, skin);
+            var renderer = root.GetComponentInChildren<SkinnedMeshRenderer>();
+            var plan = VrchatImportSettings.Inspect(root);
+            var done = VrchatImportSettings.FixShown(avatar, plan, (at, of) =>
+            {
+                if (at != 0) renderer.sharedMaterial = null;
+                return false;
+            });
+            Assert.That(done.ReadWrite, Is.EqualTo(new[] { model }));
+            Assert.That(((TextureImporter)AssetImporter.GetAtPath(skin)).streamingMipmaps, Is.False);
+        }
+
+        [TestCase(true)]
+        [TestCase(false)]
+        public void LockedMetadataIsNotChangedOrRetriedInTheBackground(bool readOnly)
+        {
+            string skin = Texture("Locked", mips: true);
+            var (root, avatar) = Avatar(scene, Model("Body"), skin);
+            var meta = new FileInfo(skin + ".meta");
+            var before = File.ReadAllText(meta.FullName);
+            try
+            {
+                var plan = VrchatImportSettings.Inspect(root);
+                if (readOnly) meta.IsReadOnly = true;
+                using (readOnly ? null : meta.Open(FileMode.Open, FileAccess.Read, FileShare.Read))
+                    Assert.That(VrchatImportSettings.Fix(plan).StreamingMips, Is.Empty);
+                Assert.That(File.ReadAllText(meta.FullName), Is.EqualTo(before));
+                Assert.That(((TextureImporter)AssetImporter.GetAtPath(skin)).streamingMipmaps, Is.False);
+                Assert.That(VrchatImportSettings.Await(avatar, VrchatImportSettings.Inspect(root)), Is.False);
+            }
+            finally { if (readOnly) meta.IsReadOnly = false; }
+            Assert.That(VrchatImportSettings.Fix(VrchatImportSettings.Inspect(root)).StreamingMips, Is.EqualTo(new[] { skin }));
+        }
+
+        [Test]
+        public void TheSdkCanBuildBeforeTheFirstCardOrPanelPoll()
+        {
+            var (root, _) = Avatar(scene, Model("Body"), Texture("Skin", mips: true));
+            bool enabled = feature.Default;
+            try
+            {
+                feature.Default = false;
+                VrchatImportSettings.FixForSdk(root, (at, of) => throw new AssertionException("Fixing is disabled."));
+                Assert.That(VrchatImportSettings.Inspect(root).Count, Is.EqualTo(2));
+            }
+            finally { feature.Default = enabled; }
+            VrchatImportSettings.FixForSdk(root, (at, of) => false);
+            Assert.That(VrchatImportSettings.Inspect(root).Empty, Is.True);
+            Imports.Paths.Clear();
+            VrchatImportSettings.FixForSdk(root, (at, of) => throw new AssertionException("Nothing needs fixing."));
+            Assert.That(Imports.Paths, Is.Empty);
         }
 
         private sealed class Imports : AssetPostprocessor

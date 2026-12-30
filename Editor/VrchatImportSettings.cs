@@ -1,12 +1,15 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 using System.Reflection;
 using Orbiters.Toolkit.Editor;
 using UnityEditor;
 using UnityEngine;
+using UnityEngine.UIElements;
 using VRC.SDK3A.Editor;
 using VRC.SDKBase.Editor;
+using VRC.SDKBase.Editor.BuildPipeline;
 using VRC.SDKBase.Validation;
 
 namespace Orbiters.MyAvatar.Editor
@@ -90,6 +93,8 @@ namespace Orbiters.MyAvatar.Editor
                 Stage = FeatureStage.Stable, Default = true,
             });
             EditorApplication.update += Watch;
+            // A brief return between two polls starts the quiet period over too.
+            EditorApplication.focusChanged += _ => awaySince = null;
         }
 
         /// <summary>What the files of the avatar under <paramref name="root"/> lack, as VRChat's SDK panel checks them.</summary>
@@ -155,7 +160,7 @@ namespace Orbiters.MyAvatar.Editor
                 foreach (string path in plan.ReadWrite.Union(plan.BlendShapeNormals))
                 {
                     tried.Add(path);
-                    if (!(AssetImporter.GetAtPath(path) is ModelImporter importer)) continue;
+                    if (!(AssetImporter.GetAtPath(path) is ModelImporter importer) || !Editable(importer)) continue;
                     if (!importer.isReadable) { importer.isReadable = true; done.ReadWrite.Add(path); }
                     if (importer.importBlendShapeNormals == ModelImporterNormals.Calculate && LegacyBlendShapeNormals != null &&
                         !(bool)LegacyBlendShapeNormals.GetValue(importer))
@@ -168,7 +173,7 @@ namespace Orbiters.MyAvatar.Editor
                 foreach (string path in plan.StreamingMips)
                 {
                     tried.Add(path);
-                    if (!(AssetImporter.GetAtPath(path) is TextureImporter importer) || importer.streamingMipmaps) continue;
+                    if (!(AssetImporter.GetAtPath(path) is TextureImporter importer) || !importer.mipmapEnabled || importer.streamingMipmaps || !Editable(importer)) continue;
                     importer.streamingMipmaps = true;
                     importer.streamingMipmapsPriority = 0;
                     importer.SaveAndReimport();
@@ -177,10 +182,25 @@ namespace Orbiters.MyAvatar.Editor
             }
             finally
             {
-                AssetDatabase.StopAssetEditing();
-                foreach (string path in tried) Tried.Add(path);
+                try { AssetDatabase.StopAssetEditing(); }
+                finally { foreach (string path in tried) Tried.Add(path); }
             }
             return done;
+        }
+
+        // Unity may accept a change to an importer in memory even though its .meta cannot be saved.
+        private static bool Editable(AssetImporter importer)
+        {
+            string path = importer.assetPath;
+            if (!Writable(path)) return false;
+            string meta = path + ".meta";
+            try
+            {
+                if (new FileInfo(meta).IsReadOnly || !AssetDatabase.IsMetaFileOpenForEdit(importer, StatusQueryOptions.ForceUpdate)) return false;
+                // A lock or ACL can prevent writing even when the file has no read-only bit.
+                using (File.Open(meta, FileMode.Open, FileAccess.Write, FileShare.ReadWrite | FileShare.Delete)) return true;
+            }
+            catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException) { return false; }
         }
 
         /// <summary>
@@ -202,7 +222,11 @@ namespace Orbiters.MyAvatar.Editor
             for (; count < plan.StreamingMips.Count; count++)
             {
                 int width = 0, height = 0;
-                if (AssetImporter.GetAtPath(plan.StreamingMips[count]) is TextureImporter importer) importer.GetSourceTextureWidthAndHeight(out width, out height);
+                if (AssetImporter.GetAtPath(plan.StreamingMips[count]) is TextureImporter importer)
+                {
+                    try { importer.GetSourceTextureWidthAndHeight(out width, out height); }
+                    catch (UnityException) { width = height = 4096; }
+                }
                 left -= Math.Max((long)width * height, 1024L * 1024L);
                 if (left < 0 && count > 0) break;
             }
@@ -216,24 +240,33 @@ namespace Orbiters.MyAvatar.Editor
         /// the avatar's card for the session. Returns what changed. <paramref name="cancelled"/>: asked before each of them with
         /// the files done and all of them (null: the progress bar).
         /// </summary>
-        internal static Plan FixShown(MyAvatar avatar, Plan plan, Func<int, int, bool> cancelled = null)
+        internal static Plan FixShown(MyAvatar avatar, Plan plan, Func<int, int, bool> cancelled = null, GameObject target = null)
         {
+            bool automatic = target != null;
             cancelled ??= (at, of) => EditorUtility.DisplayCancelableProgressBar("My Avatar",
                 "Changing the import settings VRChat asks for (" + at + " of " + of + (of == 1 ? " file" : " files") + ")…", (float)at / of);
             var done = new Plan();
             int count = plan.Count;
             try
             {
-                while (!plan.Empty)
+                while (avatar && !plan.Empty && !Busy)
                 {
                     if (cancelled(count - plan.Count, count))
                     {
                         Declined.Add(avatar.GetInstanceID());
+                        Debug.Log("[My Avatar] Import fixes cancelled. You can still upload if VRChat's own checks allow it.");
                         // Its card no longer says that they are fixed by themselves.
                         Fixed?.Invoke(avatar.GetInstanceID());
                         break;
                     }
-                    done.Add(Fix(Take(plan, ShownTextures)));
+                    // A reimport or a delayed button press can outlive a renderer, material or avatar.
+                    // Only touch files both offered to the user and still needed by this avatar.
+                    if (!avatar || Busy || automatic && (!target || !ByItself(avatar) || !avatar.transform.IsChildOf(target.transform))) break;
+                    var current = Inspect(automatic ? target : TextureOptimization.AvatarRoot(avatar));
+                    plan.ReadWrite.RemoveAll(p => !current.ReadWrite.Contains(p));
+                    plan.BlendShapeNormals.RemoveAll(p => !current.BlendShapeNormals.Contains(p));
+                    plan.StreamingMips.RemoveAll(p => !current.StreamingMips.Contains(p));
+                    if (!plan.Empty) done.Add(Fix(Take(plan, ShownTextures)));
                 }
             }
             finally { EditorUtility.ClearProgressBar(); }
@@ -303,7 +336,7 @@ namespace Orbiters.MyAvatar.Editor
         /// </summary>
         internal static bool FixInBackground(double now, bool active)
         {
-            if (active) { awaySince = null; return false; }
+            if (active || Busy) { awaySince = null; return false; }
             awaySince ??= now;
             if (now - awaySince.Value < Settled || !OrbitersFeatures.IsEnabled(Feature)) return false;
             foreach (int id in Waiting)
@@ -319,6 +352,65 @@ namespace Orbiters.MyAvatar.Editor
                 Waiting = Waiting.Where(w => w != id).ToArray();
             }
             return false;
+        }
+
+        private static IVRCSdkAvatarBuilderApi builderInUse;
+        private static bool Working(IVRCSdkAvatarBuilderApi builder) => builder != null &&
+            (builder.BuildState == SdkBuildState.Building || builder.UploadState == SdkUploadState.Uploading);
+
+        private static bool Busy => EditorApplication.isPlayingOrWillChangePlaymode || EditorApplication.isCompiling ||
+            EditorApplication.isUpdating || BuildPipeline.isBuildingPlayer || Working(builderInUse);
+
+        // A build can beat the next panel poll. The SDK supplies the actual target (including platform
+        // overrides) only at OnSdkBuildStart, synchronously before entering Building and making its copy.
+        // Subscribe at the request itself, even if the SDK panel only just opened.
+        internal sealed class BeforeBuild : IVRCSDKBuildRequestedCallback
+        {
+            public int callbackOrder => 0;
+
+            public bool OnBuildRequested(VRCSDKRequestedBuildType type)
+            {
+                if (type != VRCSDKRequestedBuildType.Avatar || !OrbitersFeatures.IsEnabled(Feature)) return true;
+                try
+                {
+                    if (VRCSdkControlPanel.window != null && VRCSdkControlPanel.TryGetBuilder<IVRCSdkAvatarBuilderApi>(out var builder) && builder != null)
+                    {
+                        builder.OnSdkBuildStart -= Starting;
+                        builder.OnSdkBuildStart += Starting;
+                    }
+                }
+                catch (Exception ex) { Debug.LogWarning("[My Avatar] Could not follow the SDK build. " + ex.Message); }
+                return true;
+            }
+
+            private static void Starting(object sender, object target)
+            {
+                try
+                {
+                    if (sender is IVRCSdkAvatarBuilderApi builder)
+                    {
+                        builderInUse = builder;
+                        builder.OnSdkBuildStart -= Starting;
+                    }
+                    FixForSdk(target as GameObject);
+                }
+                catch (Exception ex)
+                {
+                    // A cancelled or failed fix leaves the decision to VRChat's checks.
+                    Debug.LogWarning("[My Avatar] Could not finish the import settings before the build. " + ex.Message);
+                }
+            }
+        }
+
+        internal static void FixForSdk(GameObject root, Func<int, int, bool> cancelled = null)
+        {
+            if (!root || Busy) return;
+            var avatar = root.GetComponentInChildren<MyAvatar>(true);
+            if (!ByItself(avatar)) return;
+            var plan = Untried(Inspect(root));
+            if (plan.Empty) return;
+            Record(avatar, FixShown(avatar, plan, cancelled, root));
+            if (avatar && root) Say(avatar, root);
         }
 
         // Unity's place among the applications, and the avatar VRChat's SDK panel shows, looked at every few seconds: one My
@@ -342,19 +434,22 @@ namespace Orbiters.MyAvatar.Editor
                 listening = true;
                 Orbiters.Toolkit.Editor.EditorChangeBus.Changed += changes => changedSince = true;
             }
-            if (EditorApplication.isPlayingOrWillChangePlaymode || EditorApplication.isCompiling || EditorApplication.isUpdating) return;
             try
             {
+                if (Busy || !OrbitersFeatures.IsEnabled(Feature)) { awaySince = null; return; }
                 IVRCSdkAvatarBuilderApi builder = null;
                 bool panel = VRCSdkControlPanel.window != null && VRCSdkControlPanel.TryGetBuilder(out builder) && builder != null;
                 // Never while the SDK builds or uploads.
-                if (panel && (builder.BuildState == SdkBuildState.Building || builder.UploadState == SdkUploadState.Uploading)) return;
+                builderInUse = builder;
+                if (Working(builder)) return;
                 // A batch mode editor is never the active application.
                 bool active = Application.isBatchMode || UnityEditorInternal.InternalEditorUtility.isApplicationActive;
                 // A moment between two lots: Unity notices that somebody came back.
                 if (FixInBackground(now, active)) nextWatch = EditorApplication.timeSinceStartup + .2;
                 // Hidden behind another tab, the panel shows nothing.
-                if (!active || !panel || VRCSdkControlPanel.window.rootVisualElement.panel == null || !OrbitersFeatures.IsEnabled(Feature)) return;
+                if (!active || !panel || VRCSdkControlPanel.window.rootVisualElement.panel == null) return;
+                var pane = VRCSdkControlPanel.window.rootVisualElement.Q("builder-panel");
+                if (pane != null && (pane.childCount == 0 || pane.resolvedStyle.display == DisplayStyle.None)) return;
                 var selected = Orbiters.Toolkit.Editor.VRChat.VrcSdkAvatarBuilder.Selected(builder);
                 if (selected == null) return;
                 var avatar = selected.GetComponentInChildren<MyAvatar>(true);
@@ -362,11 +457,7 @@ namespace Orbiters.MyAvatar.Editor
                 Orbiters.Toolkit.Editor.EditorChangeBus.Flush();
                 if (!changedSince && lookedAt == avatar.GetInstanceID() && now - lookedWhen < LookAgain) return;
                 changedSince = false; lookedAt = avatar.GetInstanceID(); lookedWhen = now;
-                if (!ByItself(avatar)) return;
-                var plan = Untried(Inspect(selected));
-                if (plan.Empty) return;
-                Record(avatar, FixShown(avatar, plan));
-                Say(avatar, selected);
+                FixForSdk(selected);
             }
             catch (Exception)
             {
