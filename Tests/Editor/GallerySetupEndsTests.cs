@@ -70,7 +70,9 @@ namespace Orbiters.MyAvatar.Editor.Tests
         }
 
         // An item of a prefab and a texture, one package per colour: its versions, under the same GUIDs. Gone from the project after.
-        private (string[] packages, string prefab, string texture) Item(string name, params Color32[] versions)
+        private (string[] packages, string prefab, string texture) Item(string name, params Color32[] versions) => Item(name, null, versions);
+
+        private (string[] packages, string prefab, string texture) Item(string name, int[] sizes, params Color32[] versions)
         {
             var source = GameObject.CreatePrimitive(PrimitiveType.Cube);
             source.name = name;
@@ -82,6 +84,7 @@ namespace Orbiters.MyAvatar.Editor.Tests
             foreach (var colour in versions)
             {
                 Paint(texture, colour);
+                if (sizes != null) Size(texture, sizes[packages.Count]);
                 packages.Add(Path.Combine(temp, name + packages.Count + ".unitypackage"));
                 AssetDatabase.SaveAssets();
                 TestPackages.Export(new[] { prefab, texture }, packages.Last());
@@ -89,6 +92,12 @@ namespace Orbiters.MyAvatar.Editor.Tests
             string guid = AssetDatabase.AssetPathToGUID(prefab);
             AssetDatabase.DeleteAsset(prefab); AssetDatabase.DeleteAsset(texture);
             return (packages.ToArray(), guid, texture);
+        }
+
+        private static void Size(string path, int size)
+        {
+            var importer = (TextureImporter)AssetImporter.GetAtPath(path);
+            importer.maxTextureSize = size; importer.SaveAndReimport();
         }
 
         private static void Paint(string path, Color32 colour)
@@ -326,6 +335,280 @@ namespace Orbiters.MyAvatar.Editor.Tests
             GalleryInstaller.Remove(avatar, GalleryInstaller.Installed(avatar).Single().receipt.installId);
             GalleryInstaller.Context = () => "http://127.0.0.1:4100/|11";
             yield return Asks(Asset(packages[1], prefab), "the other server's under the same number");
+        }
+
+        // The same file as the package's was there already, the project's own or another item's: not asked about, as nothing changed,
+        // and not the item's either, so a version that changes it asks. The item's own on a second avatar is, also once the first
+        // installation is forgotten.
+        [UnityTest] public IEnumerator AFileTheItemOnlyFoundThereIsAskedAboutOnceItChanges([Values(false, true)] bool anotherItems)
+        {
+            var (packages, prefab, texture) = Item("Pin", Red, Green, Blue);
+            var avatar = Avatar();
+            GalleryJob job = null;
+            IEnumerator Ends(GalleryJob started) { job = started; yield return Until(() => job.Terminal || job.Waiting); }
+            GalleryJob Update(MyAvatar on, int version) => GalleryInstaller.Update(on, Asset(packages[version], prefab, "1.0." + version), GalleryInstaller.Installed(on).Single(i => i.receipt.assetId == 9401).receipt);
+            if (anotherItems)
+            {
+                var other = Asset(packages[0], prefab);
+                other.id = 9402; other.name = "Another item";
+                yield return Ends(Start(avatar, other));
+                Assert.AreEqual(GalleryJob.Complete, job.stage, job.error);
+            }
+            else
+            {
+                Paint(texture, Red);
+                File.WriteAllText(texture + ".meta", MetaOf(packages[0], texture));
+                AssetDatabase.Refresh();
+            }
+            yield return Ends(Start(avatar, Asset(packages[0], prefab)));
+            Assert.AreEqual(GalleryJob.Complete, job.stage, job.questionSummary ?? job.error);
+            yield return Ends(Update(avatar, 1));
+            Assert.AreEqual("conflicts", job.waiting, job.stage + " " + job.error);
+            GalleryInstaller.Answer(job, true);
+            yield return Until(() => job.Terminal);
+            Assert.AreEqual(GalleryJob.Complete, job.stage, job.error);
+
+            var second = Avatar("Second");
+            yield return Ends(Start(second, Asset(packages[1], prefab, "1.0.1")));
+            Assert.AreEqual(GalleryJob.Complete, job.stage, job.questionSummary ?? job.error);
+            GalleryLedger.Forget(GalleryLedger.Entries.Where(e => e.installId != job.id).Select(e => e.installId).ToList());
+            yield return Ends(Update(second, 2));
+            Assert.AreEqual(GalleryJob.Complete, job.stage, job.questionSummary ?? job.error);
+        }
+
+        // A setting an older version had, which the person set again on the version after it: theirs.
+        [UnityTest] public IEnumerator AnOlderVersionsSettingSetAgainIsAskedAbout()
+        {
+            var (packages, prefab, texture) = Item("Coat", new[] { 2048, 512, 256 }, Red, Green, Blue);
+            var avatar = Avatar();
+            var job = Start(avatar, Asset(packages[0], prefab));
+            yield return Until(() => job.Terminal || job.Waiting);
+            job = GalleryInstaller.Update(avatar, Asset(packages[1], prefab, "1.0.1"), GalleryInstaller.Installed(avatar).Single().receipt);
+            yield return Until(() => job.Terminal || job.Waiting);
+            Assert.AreEqual(GalleryJob.Complete, job.stage, job.questionSummary ?? job.error);
+            // (In the file: Unity's importer object may still say what it was.)
+            string meta = File.ReadAllText(texture + ".meta");
+            StringAssert.Contains("maxTextureSize: 512", meta);
+            File.WriteAllText(texture + ".meta", meta.Replace("maxTextureSize: 512", "maxTextureSize: 2048"));
+            AssetDatabase.Refresh();
+            job = GalleryInstaller.Update(avatar, Asset(packages[2], prefab, "1.0.2"), GalleryInstaller.Installed(avatar).Single().receipt);
+            yield return Until(() => job.Terminal || job.Waiting);
+            Assert.AreEqual("conflicts", job.waiting, job.stage + " " + job.error);
+        }
+
+        // An update waits for its answer while a newer version comes out and is asked for: that one is installed, for the request too.
+        [UnityTest] public IEnumerator AWaitingUpdateMakesRoomForANewerVersion()
+        {
+            var (packages, prefab, texture) = Item("Sock", Red, Green, Blue);
+            var avatar = Avatar();
+            var job = Start(avatar, Asset(packages[0], prefab));
+            yield return Until(() => job.Terminal || job.Waiting);
+            Assert.AreEqual(GalleryJob.Complete, job.stage, job.error);
+            Paint(texture, new Color32(9, 9, 9, 255));
+            var receipt = GalleryInstaller.Installed(avatar).Single().receipt;
+            var older = GalleryUpdates.Start(avatar, Asset(packages[1], prefab, "1.0.1"), receipt);
+            older.request = "request-1";
+            yield return Until(() => older.Terminal || older.Waiting);
+            Assert.AreEqual("conflicts", older.waiting, older.error);
+            Assert.AreSame(older, GalleryUpdates.Start(avatar, Asset(packages[1], prefab, "1.0.1"), receipt), "the same is asked once");
+            job = GalleryUpdates.Start(avatar, Asset(packages[2], prefab, "1.0.2"), receipt);
+            Assert.AreEqual(("1.0.2", "request-1"), (job.version, job.request));
+            Assert.IsTrue(older.Terminal);
+            yield return Until(() => job.Terminal || job.Waiting);
+            GalleryInstaller.Answer(job, true);
+            yield return Until(() => job.Terminal);
+            Assert.AreEqual(GalleryJob.Complete, job.stage, job.error);
+            Assert.AreEqual("1.0.2", GalleryInstaller.Installed(avatar).Single().receipt.version);
+        }
+
+        // Painted by the person between the check, their yes and Unity's import (a trial on Windows, 2026-12): a yes is for the files
+        // it named, as they were then. Asked again for the others, but never for good.
+        [UnityTest] public IEnumerator AYesIsOnlyForTheFilesItNamed()
+        {
+            var (packages, prefab, texture) = Item("Glove", Red, Green);
+            var avatar = Avatar();
+            GalleryJob job = Start(avatar, Asset(packages[0], prefab));
+            yield return Until(() => job.Terminal || job.Waiting);
+            string item = AssetDatabase.GUIDToAssetPath(prefab);
+            void Resize(float size)
+            {
+                var root = PrefabUtility.LoadPrefabContents(item);
+                root.transform.localScale = Vector3.one * size;
+                PrefabUtility.SaveAsPrefabAsset(root, item); PrefabUtility.UnloadPrefabContents(root);
+            }
+            Resize(2);
+            job = GalleryInstaller.Update(avatar, Asset(packages[1], prefab, "1.0.1"), GalleryInstaller.Installed(avatar).Single().receipt);
+            yield return Until(() => job.Terminal || job.Waiting);
+            CollectionAssert.AreEqual(new[] { item }, job.questionLines, job.error);
+            Paint(texture, Blue);
+            GalleryInstaller.Answer(job, true);
+            yield return Until(() => job.Terminal || job.Waiting);
+            CollectionAssert.AreEqual(new[] { texture }, job.questionLines, job.stage);
+
+            int yeses = 0;
+            for (; job.Waiting && yeses < 20; yeses++)
+            {
+                Resize(3 + yeses);
+                GalleryInstaller.Answer(job, true);
+                yield return Until(() => job.Terminal || job.Waiting);
+            }
+            Assert.AreEqual(GalleryJob.Failed, job.stage, "something that keeps writing it ends it");
+            Assert.Less(yeses, 10);
+            GalleryInstaller.Retry(job);
+            yield return Until(() => job.Terminal || job.Waiting);
+            CollectionAssert.AreEqual(new[] { item }, job.questionLines, job.stage + " " + job.error);
+            GalleryInstaller.Answer(job, true);
+            yield return Until(() => job.Terminal || job.Waiting);
+            Assert.AreEqual(GalleryJob.Complete, job.stage, job.questionSummary ?? job.error);
+        }
+
+        // At the last moment before Unity's import, or while Unity unpacks it.
+        [UnityTest] public IEnumerator AFilePaintedAsTheImportStartsIsNotReplaced([Values(false, true)] bool aFrameLater)
+        {
+            var (packages, prefab, texture) = Item("Boot", Red, Green);
+            var avatar = Avatar();
+            var job = Start(avatar, Asset(packages[0], prefab));
+            yield return Until(() => job.Terminal || job.Waiting);
+            byte[] painting = null;
+            bool begun = false;
+            void Now(GalleryJob changed)
+            {
+                if (begun || !changed.importing) return;
+                begun = true;
+                if (aFrameLater) EditorApplication.delayCall += Painted; else Painted();
+            }
+            void Painted() { Paint(texture, Blue); painting = File.ReadAllBytes(texture); }
+            GalleryJournal.Changed += Now;
+            try
+            {
+                job = GalleryInstaller.Update(avatar, Asset(packages[1], prefab, "1.0.1"), GalleryInstaller.Installed(avatar).Single().receipt);
+                yield return Until(() => painting != null && (job.Terminal || job.Waiting));
+            }
+            finally { GalleryJournal.Changed -= Now; }
+            if (!aFrameLater) Assert.AreEqual("conflicts", job.waiting, job.stage + " " + job.error);
+            CollectionAssert.AreEqual(painting, File.ReadAllBytes(texture));
+        }
+
+        // Another file of the person's at the item's path, under its own GUID: Unity writes over it as well.
+        [UnityTest] public IEnumerator AnotherFileAtTheSamePathIsAskedAbout()
+        {
+            var (packages, prefab, texture) = Item("Veil", Red);
+            // (The GUID is one the project never had: of a deleted file Unity still knows where it was.)
+            string brooch = folder + "/Brooch.prefab", package = Path.Combine(temp, "Brooch.unitypackage");
+            var made = GameObject.CreatePrimitive(PrimitiveType.Cube);
+            PrefabUtility.SaveAsPrefabAsset(made, brooch); UnityEngine.Object.DestroyImmediate(made);
+            Paint(texture, Red);
+            var packed = File.ReadAllBytes(texture);
+            TestPackages.Export(new[] { brooch, texture }, package, unknown: texture);
+            prefab = AssetDatabase.AssetPathToGUID(brooch);
+            Paint(texture, Blue);
+            var painting = File.ReadAllBytes(texture);
+            var avatar = Avatar();
+            var job = Start(avatar, Asset(package, prefab));
+            yield return Until(() => job.Terminal || job.Waiting);
+            Assert.AreEqual("conflicts", job.waiting, job.stage + " " + job.error);
+            CollectionAssert.AreEqual(new[] { texture }, job.questionLines);
+            CollectionAssert.AreEqual(painting, File.ReadAllBytes(texture));
+            GalleryInstaller.Answer(job, true);
+            yield return Until(() => job.Terminal || job.Waiting);
+            Assert.AreEqual(GalleryJob.Complete, job.stage, job.questionSummary ?? job.error);
+            CollectionAssert.AreEqual(packed, File.ReadAllBytes(texture), "Unity did write over it");
+        }
+
+        // Changed in Unity's Inspector and not saved: the file on disk is still the item's.
+        [UnityTest] public IEnumerator AnEditThatIsNotSavedYetIsAskedAbout()
+        {
+            var (packages, prefab, _) = Item("Cuff", Red, Green);
+            var avatar = Avatar();
+            var job = Start(avatar, Asset(packages[0], prefab));
+            yield return Until(() => job.Terminal || job.Waiting);
+            string item = AssetDatabase.GUIDToAssetPath(prefab);
+            var asset = AssetDatabase.LoadAssetAtPath<GameObject>(item);
+            asset.transform.localScale = Vector3.one * 2;
+            EditorUtility.SetDirty(asset.transform);
+            job = GalleryInstaller.Update(avatar, Asset(packages[1], prefab, "1.0.1"), GalleryInstaller.Installed(avatar).Single().receipt);
+            yield return Until(() => job.Terminal || job.Waiting);
+            Assert.AreEqual("conflicts", job.waiting, job.stage + " " + job.error);
+            CollectionAssert.AreEqual(new[] { item }, job.questionLines);
+            GalleryInstaller.Answer(job, false);
+            Assert.AreEqual(Vector3.one * 2, AssetDatabase.LoadAssetAtPath<GameObject>(item).transform.localScale);
+        }
+
+        // Unity was closed at the import, before it wrote a file: checked again, not gone on with.
+        [UnityTest] public IEnumerator AFilePaintedWhileUnityWasClosedAtTheImportIsAskedAbout([Values(false, true)] bool begun)
+        {
+            var (packages, prefab, texture) = Item("Mask", Red, Green);
+            var avatar = Avatar();
+            var job = Start(avatar, Asset(packages[0], prefab));
+            yield return Until(() => job.Terminal || job.Waiting);
+            // Another import is under way: this one comes to its import and waits.
+            const System.Reflection.BindingFlags Any = System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
+            var queue = typeof(UnityPackageImport).GetField("Imports", Any).GetValue(null);
+            var gate = (SemaphoreSlim)queue.GetType().GetField("gate", Any).GetValue(queue);
+            string saved, staged = Path.Combine(temp, "staged.unitypackage");
+            Assert.IsTrue(gate.Wait(0));
+            try
+            {
+                job = GalleryInstaller.Update(avatar, Asset(packages[1], prefab, "1.0.1"), GalleryInstaller.Installed(avatar).Single().receipt);
+                yield return Until(() => job.stage == GalleryJob.Import || job.Terminal || job.Waiting);
+                Assert.AreEqual(GalleryJob.Import, job.stage, job.questionSummary ?? job.error);
+                saved = Newtonsoft.Json.JsonConvert.SerializeObject(job);
+                File.Copy(job.packagePath, staged);
+                GalleryInstaller.Cancel(job);
+                yield return Until(() => job.Terminal);
+            }
+            finally { gate.Release(); }
+            Paint(texture, Blue);
+            var painting = File.ReadAllBytes(texture);
+            job = Newtonsoft.Json.JsonConvert.DeserializeObject<GalleryJob>(saved);
+            job.packagePath = job.importPath = staged; job.importing = begun; job.session = "an earlier one";
+            GalleryJournal.Save(job);
+            GalleryInstaller.Resume();
+            yield return Until(() => job.Terminal || job.Waiting);
+            Assert.AreEqual("conflicts", job.waiting, job.stage + " " + job.error);
+            GalleryInstaller.Answer(job, false);
+            Assert.AreEqual(GalleryJob.Cancelled, job.stage);
+            CollectionAssert.AreEqual(painting, File.ReadAllBytes(texture));
+        }
+
+        // Released versions recorded what a file held at that moment, painted or not: no proof that it is the item's own.
+        [UnityTest] public IEnumerator AnEarlierVersionsRecordOfAPaintingIsNoProof()
+        {
+            var (packages, prefab, texture) = Item("Ruff", Red, Green, new Color32(9, 9, 9, 255));
+            var avatar = Avatar();
+            var job = Start(avatar, Asset(packages[0], prefab));
+            yield return Until(() => job.Terminal || job.Waiting);
+            Paint(texture, Blue);
+            var entry = GalleryLedger.Entries.Single();
+            foreach (var file in entry.files.Concat(entry.replaced)) { file.settings = null; if (file.path == texture) file.hash = UnityPackageFiles.FileHash(texture); }
+            string record = Newtonsoft.Json.JsonConvert.SerializeObject(entry);
+            var fields = Newtonsoft.Json.Linq.JObject.Parse(record);
+            fields.Remove("found"); fields.Remove("server");
+            GalleryLedger.Record(fields.ToObject<GalleryLedger.Entry>());
+            job = GalleryInstaller.Update(avatar, Asset(packages[1], prefab, "1.0.1"), GalleryInstaller.Installed(avatar).Single().receipt);
+            yield return Until(() => job.Terminal || job.Waiting);
+            Assert.AreEqual("conflicts", job.waiting, job.stage + " " + job.error);
+            var painting = File.ReadAllBytes(texture);
+            GalleryInstaller.Answer(job, false);
+            Assert.AreEqual(GalleryJob.Cancelled, job.stage);
+            CollectionAssert.AreEqual(painting, File.ReadAllBytes(texture), "no keeps it");
+            job = GalleryInstaller.Update(avatar, Asset(packages[1], prefab, "1.0.1"), GalleryInstaller.Installed(avatar).Single().receipt);
+            yield return Until(() => job.Terminal || job.Waiting);
+            CollectionAssert.AreEqual(new[] { texture }, job.questionLines, job.stage + " " + job.error);
+            // One yes settles it. (Read-only stays so.)
+            File.SetAttributes(texture, File.GetAttributes(texture) | FileAttributes.ReadOnly);
+            try
+            {
+                GalleryInstaller.Answer(job, true);
+                yield return Until(() => job.Terminal || job.Waiting);
+                Assert.AreEqual(GalleryJob.Complete, job.stage, job.questionSummary ?? job.error);
+                Assert.IsTrue(new FileInfo(texture).IsReadOnly);
+            }
+            finally { File.SetAttributes(texture, File.GetAttributes(texture) & ~FileAttributes.ReadOnly); }
+            // From here on the record is one to go by.
+            job = GalleryInstaller.Update(avatar, Asset(packages[2], prefab, "1.0.2"), GalleryInstaller.Installed(avatar).Single().receipt);
+            yield return Until(() => job.Terminal || job.Waiting);
+            Assert.AreEqual(GalleryJob.Complete, job.stage, job.questionSummary ?? job.error);
         }
 
         // Started again while one is under way: gone on with only when it is the same, else it makes room; never the one being

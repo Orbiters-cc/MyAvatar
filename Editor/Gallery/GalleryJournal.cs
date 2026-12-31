@@ -50,11 +50,18 @@ namespace Orbiters.MyAvatar.Editor.Gallery
         public bool imported;
         /// <summary>The imported files' settings are the package's, not perhaps still those of a file the project had before.</summary>
         public bool settled;
+        /// <summary>The project's files its question is about, and those a yes was given for, as they were when it was asked: a yes
+        /// is for these contents, not for what the files hold later.</summary>
+        public List<GalleryFile> asked = new List<GalleryFile>(), agreed = new List<GalleryFile>();
+        /// <summary>How often files changed after they were checked or agreed to: it asks again, but not for good.</summary>
+        public int again;
         /// <summary>The item was on the avatar already, put there by hand, when this was started: a second copy was asked for.</summary>
         public bool beside;
         public string packagePath, importPath;
         public List<string> importGuids = new List<string>();
         public List<GalleryFile> preexisting = new List<GalleryFile>();
+        /// <summary>Of its files, those the project had already as the package has them, and not from this item: another's, only shared. Null from earlier versions.</summary>
+        public List<string> found;
         /// <summary>
         /// The content and settings each imported file has in the package (folders have none): a resumed or finished import is only
         /// taken as done once the project's files are these.
@@ -151,6 +158,8 @@ namespace Orbiters.MyAvatar.Editor.Gallery
             public List<GalleryFile> preexisting = new List<GalleryFile>();
             /// <summary>Those that were there before, as the import left them: theirs to keep, with this installation's content.</summary>
             public List<GalleryFile> replaced = new List<GalleryFile>();
+            /// <summary>Of <see cref="files"/>, those it only found there the same (<see cref="GalleryJob.found"/>); null from earlier versions.</summary>
+            public List<string> found;
         }
 
         private sealed class Store { public List<Entry> entries = new List<Entry>(); }

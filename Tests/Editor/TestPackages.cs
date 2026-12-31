@@ -10,15 +10,16 @@ namespace Orbiters.MyAvatar.Editor.Tests
     // attributes into the archive, as records the package reader refuses.
     internal static class TestPackages
     {
-        internal static void Export(string[] paths, string package)
+        /// <param name="unknown">One of the files goes in under a GUID this project never had.</param>
+        internal static void Export(string[] paths, string package, string unknown = null)
         {
             using (var archive = new GZipStream(File.Create(package), CompressionLevel.Fastest))
             {
                 foreach (string path in paths)
                 {
-                    string guid = AssetDatabase.AssetPathToGUID(path);
+                    string own = AssetDatabase.AssetPathToGUID(path), guid = path == unknown ? System.Guid.NewGuid().ToString("N") : own;
                     Record(archive, guid + "/asset", File.ReadAllBytes(path));
-                    Record(archive, guid + "/asset.meta", File.ReadAllBytes(path + ".meta"));
+                    Record(archive, guid + "/asset.meta", Encoding.UTF8.GetBytes(File.ReadAllText(path + ".meta").Replace(own, guid)));
                     Record(archive, guid + "/pathname", Encoding.UTF8.GetBytes(path));
                 }
                 archive.Write(new byte[1024], 0, 1024);

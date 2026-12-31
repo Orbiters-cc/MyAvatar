@@ -593,16 +593,21 @@ namespace Orbiters.MyAvatar.Editor.Tests
             {
                 id = Guid.NewGuid().ToString("N"), avatar = GalleryInstaller.AvatarId(avatar), instance = avatar.GetInstanceID(), avatarName = "Avatar",
                 assetId = 9304, assetName = "Boot", version = "1.0.0", manifest = asset.fit.variants[0].manifest, setupKey = "default",
-                stage = GalleryJob.Import, importing = true, importPath = import, importGuids = new List<string> { guid },
+                stage = GalleryJob.Import, importing = true, packagePath = import, importPath = import, importGuids = new List<string> { guid },
                 expected = new List<GalleryFile> { new GalleryFile { guid = guid, hash = expected } }, context = GalleryInstaller.Context(),
             };
             var wrong = GalleryInstaller.Mismatched(job, System.Threading.CancellationToken.None);
             yield return Until(() => wrong.IsCompleted);
             Assert.That(wrong.Result, Is.EqualTo(new[] { path }));
+            GalleryLedger.Record(new GalleryLedger.Entry
+            {
+                installId = "older", assetId = 9304, assetName = "Boot", found = new List<string>(),
+                files = new List<GalleryFile> { GalleryInstaller.FileRecord(GalleryLedger.ProjectRoot, guid, path) },
+            });
             GalleryJournal.Save(job);
             _ = GalleryInstaller.RunAsync(job);
-            yield return Until(() => Job(job.id).Terminal);
-            Assert.That(Job(job.id).stage, Is.EqualTo(GalleryJob.Complete), Job(job.id).error);
+            yield return Until(() => Job(job.id).Terminal || Job(job.id).Waiting);
+            Assert.That(Job(job.id).stage, Is.EqualTo(GalleryJob.Complete), Job(job.id).questionSummary ?? Job(job.id).error);
             Assert.That(UnityPackageFiles.FileHash(path), Is.EqualTo(expected), "imported again");
         }
 

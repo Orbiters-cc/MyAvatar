@@ -149,7 +149,7 @@ namespace Orbiters.MyAvatar.Editor.Gallery
         }
 
         /// <summary>Whether the job belongs to the server of <paramref name="context"/> (asset ids are their server's).</summary>
-        private static bool OnServer(GalleryJob job, string context) => Parts(job.context).server == Parts(context).server;
+        internal static bool OnServer(GalleryJob job, string context) => Parts(job.context).server == Parts(context).server;
 
         /// <summary>Starts installing a package of a gallery asset on the avatar (or updating an installation).</summary>
         internal static GalleryJob Start(MyAvatar avatar, GalleryAsset asset, GalleryRelease release, GalleryVariant variant, string setupKey, string updateOf = null)
@@ -230,7 +230,14 @@ namespace Orbiters.MyAvatar.Editor.Gallery
             // Answered by signing in (SignedInNow), never by a click alone.
             if (job.waiting == SignInQuestion) { if (SignedIn()) Continue(job); return; }
             var (question, summary, lines, status) = (job.waiting, job.questionSummary, job.questionLines, job.status);
-            job.accepted.Add(question);
+            // A yes to replacing files is for those it named, as they were then: never for all.
+            var (asked, agreed) = (job.asked, job.agreed);
+            if (question == "conflicts")
+            {
+                job.agreed = agreed.Where(f => !asked.Any(a => string.Equals(a.guid, f.guid, StringComparison.OrdinalIgnoreCase))).Concat(asked).ToList();
+                job.asked = new List<GalleryFile>();
+            }
+            else job.accepted.Add(question);
             job.waiting = null; job.questionLines = new List<string>(); job.questionSummary = null;
             // Not the question's words any more: the card and Orbiters - N4N0 show what it does now.
             job.status = "Checking your project…";
@@ -239,6 +246,7 @@ namespace Orbiters.MyAvatar.Editor.Gallery
             {
                 // Not written: it still asks, instead of a job that neither runs nor waits.
                 job.accepted.Remove(question);
+                (job.asked, job.agreed) = (asked, agreed);
                 job.waiting = question; job.questionSummary = summary; job.questionLines = lines; job.status = status;
                 GalleryJournal.Notify(job);
                 throw;
@@ -276,11 +284,11 @@ namespace Orbiters.MyAvatar.Editor.Gallery
             if (OtherAccount(job))
             {
                 DeleteStaged(job);
-                job.packagePath = null; job.context = Context(); job.accepted.Clear();
+                job.packagePath = null; job.context = Context(); job.accepted.Clear(); job.agreed.Clear();
             }
             // Once imported it goes on from Attach, which places only what is missing from the avatar.
             job.stage = job.placed.Count > 0 || job.imported ? GalleryJob.Attach : job.assetId > 0 ? GalleryJob.Download : GalleryJob.Validate;
-            job.error = null; job.cancelRequested = false;
+            job.error = null; job.cancelRequested = false; job.again = 0;
             GalleryJournal.Save(job);
             _ = RunAsync(job);
         }
