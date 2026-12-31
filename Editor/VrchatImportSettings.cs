@@ -348,7 +348,8 @@ namespace Orbiters.MyAvatar.Editor
         {
             if (active || Busy) { awaySince = null; return false; }
             awaySince ??= now;
-            if (now - awaySince.Value < Settled || !OrbitersFeatures.IsEnabled(Feature)) return false;
+            // A gallery installation checks its files before it replaces them: they stay as they are meanwhile.
+            if (now - awaySince.Value < Settled || !OrbitersFeatures.IsEnabled(Feature) || Gallery.GalleryInstaller.Working) return false;
             foreach (int id in Waiting)
             {
                 var avatar = EditorUtility.InstanceIDToObject(id) as MyAvatar;

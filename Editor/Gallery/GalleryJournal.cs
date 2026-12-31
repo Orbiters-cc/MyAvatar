@@ -88,6 +88,8 @@ namespace Orbiters.MyAvatar.Editor.Gallery
         public string guid, path, hash;
         /// <summary>Its import settings when recorded (<see cref="UnityPackageFiles.ImportSettingsHash"/>); null from earlier versions.</summary>
         public string settings;
+        /// <summary>The edits made to it in Unity and not saved when it was asked about (<see cref="GalleryInstaller.Unsaved"/>); null without.</summary>
+        public string unsaved;
         public long bytes;
     }
 

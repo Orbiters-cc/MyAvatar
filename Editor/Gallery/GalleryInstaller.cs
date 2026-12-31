@@ -26,6 +26,8 @@ namespace Orbiters.MyAvatar.Editor.Gallery
     internal static partial class GalleryInstaller
     {
         private static readonly HashSet<string> Running = new HashSet<string>();
+        /// <summary>Whether an installation is at work now (not one that waits for an answer or for its scene).</summary>
+        internal static bool Working => Running.Count > 0;
         private static readonly Dictionary<string, CancellationTokenSource> Cancellations = new Dictionary<string, CancellationTokenSource>();
 
         /// <summary>Replaced in tests: the server's dependency catalog and the download.</summary>
@@ -183,8 +185,15 @@ namespace Orbiters.MyAvatar.Editor.Gallery
             // A new install of the same asset replaces an old failed or cancelled one on this avatar.
             foreach (var old in GalleryJournal.All.Where(j => j.avatar == job.avatar && j.assetId == asset.id && j.Terminal).ToList()) GalleryJournal.Remove(old);
             GalleryJournal.Save(job);
-            _ = RunAsync(job);
+            _ = RunAfter(GalleryJournal.All.Where(j => j != job && !j.Terminal && j.assetId == asset.id && Running.Contains(j.id) && FindAvatar(j) == avatar).ToList(), job);
             return job;
+        }
+
+        // Once those it takes the place of have ended: two never work on the same item at once.
+        private static async Task RunAfter(List<GalleryJob> ending, GalleryJob job)
+        {
+            while (ending.Any(j => j.cancelRequested && Running.Contains(j.id))) await Task.Delay(50);
+            await RunAsync(job);
         }
 
         /// <summary>

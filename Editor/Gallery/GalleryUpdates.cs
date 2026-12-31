@@ -75,11 +75,17 @@ namespace Orbiters.MyAvatar.Editor.Gallery
         internal static GalleryJob Start(MyAvatar avatar, GalleryAsset offered, OrbitersAttachment.GalleryReceipt installed)
         {
             var job = Job(avatar, installed);
-            // One that waits with an older version than is offered now makes room for it (GalleryInstaller.Start ends it and
-            // takes its request along).
-            bool outdated = job != null && job.Waiting && job.placed.Count == 0 && GalleryInstaller.OnServer(job, GalleryInstaller.Context()) &&
-                GalleryUI.Newer(offered, installed) is string newest && GalleryUI.CompareVersions(newest, job.version) > 0;
-            if (job != null && !job.Terminal && !outdated) return job;
+            if (job != null && !job.Terminal)
+            {
+                // One with an older version than is offered now, of the other server or being cancelled makes room; the new one waits for
+                // its end (GalleryInstaller.Start, which takes an older one's request along). On the avatar already, it is let end.
+                string newest = GalleryUI.Newer(offered, installed);
+                bool here = GalleryInstaller.OnServer(job, GalleryInstaller.Context());
+                if (job.placed.Count > 0 || !job.cancelRequested && here && (newest == null || GalleryUI.CompareVersions(newest, job.version) <= 0)) return job;
+                if (newest == null) return null;
+                if (!here) GalleryInstaller.Cancel(job);
+                return GalleryInstaller.Update(avatar, offered, installed);
+            }
             if (job != null && job.stage == GalleryJob.Failed)
             {
                 bool older = job.placed.Count == 0 && GalleryUI.Newer(offered, installed) is string latest && latest != job.version && !GalleryInstaller.Busy(avatar);

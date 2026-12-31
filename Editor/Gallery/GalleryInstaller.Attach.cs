@@ -19,23 +19,36 @@ namespace Orbiters.MyAvatar.Editor.Gallery
 
         // The files each job's import writes, and what they were like when they were last checked (this run of the editor's: after
         // a reload they are checked again). Compared at the last moment before Unity replaces them.
-        private static readonly Dictionary<string, (List<(string guid, string path)> files, string stamp)> Checked = new Dictionary<string, (List<(string guid, string path)> files, string stamp)>();
+        private static readonly Dictionary<string, (List<(string guid, string path)> files, List<string> stamp)> Checked = new Dictionary<string, (List<(string guid, string path)> files, List<string> stamp)>();
         private const int MostAgain = 5;
-        private sealed class ChangedSinceChecked : Exception { }
+        private sealed class ChangedSinceChecked : Exception { public List<string> paths; }
 
         private static List<string> Places(List<(string guid, string path)> files) =>
-            files.Select(f => AssetDatabase.GUIDToAssetPath(f.guid) is string path && path.Length > 0 ? path : f.path).ToList();
+            files.Select(f => AssetDatabase.GUIDToAssetPath(f.guid) is string path && path.Length > 0 ? path : f.path)
+                .Where(p => p.StartsWith("Assets/", StringComparison.Ordinal)).ToList();
 
-        // What the person changed in Unity and did not save yet (a material's colour) is not in the file: the import would lose it,
-        // and the file would look untouched. Saved as Unity's own Save Project does, it is seen.
-        private static List<string> Unsaved(List<string> places) => places.Where(p => AssetDatabase.IsMainAssetAtPathLoaded(p) &&
-            AssetDatabase.LoadAllAssetsAtPath(p).Any(o => o && EditorUtility.IsDirty(o))).ToList();
+        /// <summary>
+        /// What the person changed in Unity and did not save yet (a material's colour), by path: it is not in the file, which looks
+        /// untouched, and the import would lose it. Never saved here: they may not want it. Each further edit changes the value, which
+        /// means nothing in another run of the editor.
+        /// </summary>
+        internal static Dictionary<string, string> Unsaved(List<string> places)
+        {
+            var unsaved = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            // (A scene's objects are not loaded this way.)
+            foreach (string path in places.Where(p => !p.EndsWith(".unity", StringComparison.OrdinalIgnoreCase) && AssetDatabase.IsMainAssetAtPathLoaded(p)))
+            {
+                long edits = AssetDatabase.LoadAllAssetsAtPath(path).Where(o => o && EditorUtility.IsDirty(o)).Sum(o => (long)EditorUtility.GetDirtyCount(o));
+                if (edits > 0) unsaved[path] = Session + " " + edits;
+            }
+            return unsaved;
+        }
 
-        // Every save changes it; whether the content differs is for the check to say.
-        private static string Stamp(string root, List<string> places)
+        // A line for each file. Every save changes it; whether the content differs is for the check to say.
+        private static List<string> Stamp(string root, List<string> places, Dictionary<string, string> unsaved)
         {
             string Of(string path) { var file = new FileInfo(Path.Combine(root, path)); return file.Exists ? file.Length + " " + file.LastWriteTimeUtc.Ticks : "-"; }
-            return string.Join("\n", places.Select(p => p + "|" + Of(p) + "|" + Of(p + ".meta")));
+            return places.Select(p => p + "|" + Of(p) + "|" + Of(p + ".meta") + "|" + (unsaved.TryGetValue(p, out string edits) ? edits : "")).ToList();
         }
 
         // Files changed after they were checked, or after the yes for them: checked, and asked about, again. Not for good, when
@@ -44,7 +57,7 @@ namespace Orbiters.MyAvatar.Editor.Gallery
         {
             if (++job.again <= MostAgain) return true;
             var names = paths.Take(3).ToList();
-            Fail(job, (names.Count > 0 ? string.Join(", ", names) : "Files of your project") + $" kept changing while {job.assetName} was being installed. They were not replaced. Retry once nothing changes them any more.", report: false);
+            Fail(job, string.Join(", ", names) + $" kept changing while {job.assetName} was being installed. They were not replaced. Retry once nothing changes them any more.", report: false);
             return false;
         }
 
@@ -54,8 +67,8 @@ namespace Orbiters.MyAvatar.Editor.Gallery
             string project = GalleryLedger.ProjectRoot;
             var files = index.Entries.Where(e => e.Path.StartsWith("Assets/", StringComparison.Ordinal)).Select(e => (e.Guid, e.Path)).ToList();
             var places = Places(files);
-            foreach (string path in Unsaved(places)) AssetDatabase.SaveAssetIfDirty(AssetDatabase.GUIDFromAssetPath(path));
-            Checked[job.id] = (files, await Task.Run(() => Stamp(project, places), cancellation));
+            var unsaved = Unsaved(places);
+            Checked[job.id] = (files, await Task.Run(() => Stamp(project, places, unsaved), cancellation));
             var preview = await UnityPackagePreview.CreateAsync(job.packagePath, index, cancellation);
             string root = GalleryLedger.ProjectRoot;
             // What the project had before: kept by Cleanup whatever the gallery does to it. Files another gallery
@@ -75,10 +88,10 @@ namespace Orbiters.MyAvatar.Editor.Gallery
             job.found = preview.Unchanged.Where(c => !brought[c.Guid].Any(b => hashes.TryGetValue(c.Guid, out string hash) && string.Equals(b.file.hash, hash, StringComparison.OrdinalIgnoreCase)))
                 .Select(c => c.Guid).ToList();
             var changed = new List<(UnityPackagePreview.Change change, GalleryFile now)>();
-            if (preview.HasConflicts)
+            if (preview.HasConflicts || unsaved.Count > 0)
             {
                 bool fixes = OrbitersFeatures.IsEnabled(VrchatImportSettings.Feature);
-                changed = await Task.Run(() => ChangedByThePerson(job, preview, root, brought, fixes), cancellation);
+                changed = await Task.Run(() => ChangedByThePerson(job, preview, root, brought, unsaved, fixes), cancellation);
             }
             if (changed.Count > 0)
             {
@@ -105,20 +118,22 @@ namespace Orbiters.MyAvatar.Editor.Gallery
         /// content left nor this package has: an older version's may be what the person set again. The
         /// settings My Avatar changes by itself for VRChat (<paramref name="fixes"/>: it does; <see cref="VrchatImportSettings"/>)
         /// are nobody's work: it changes them again. Nor those a yes was given for, while they are as they were then.
+        /// One with edits that are not saved (<paramref name="unsaved"/>) is asked about whatever its file holds.
         /// </summary>
-        private static List<(UnityPackagePreview.Change change, GalleryFile now)> ChangedByThePerson(GalleryJob job, UnityPackagePreview preview, string root, ILookup<string, (GalleryFile file, long at, bool sure)> brought, bool fixes)
+        private static List<(UnityPackagePreview.Change change, GalleryFile now)> ChangedByThePerson(GalleryJob job, UnityPackagePreview preview, string root, ILookup<string, (GalleryFile file, long at)> brought, Dictionary<string, string> unsaved, bool fixes)
         {
             var packaged = job.expected.ToLookup(f => f.guid, f => f.settings, StringComparer.OrdinalIgnoreCase);
-            return preview.Replaced.Select(change => (change, now: FileRecord(root, change.Guid, change.ProjectPath))).Where(file =>
+            return preview.Replaced.Concat(preview.Unchanged.Where(c => unsaved.ContainsKey(c.ProjectPath))).Select(change => (change, now: FileRecord(root, change.Guid, change.ProjectPath))).Where(file =>
             {
                 var (change, now) = file;
                 if (now == null) return true;
+                now.unsaved = unsaved.TryGetValue(change.ProjectPath, out string edits) ? edits : null;
                 bool Same(string hash) => string.Equals(hash, now.hash, StringComparison.OrdinalIgnoreCase);
                 var yes = job.agreed.Where(f => string.Equals(f.guid, change.Guid, StringComparison.OrdinalIgnoreCase) && Same(f.hash)).ToList();
+                if (now.unsaved != null) return !yes.Any(f => f.settings == now.settings && f.unsaved == now.unsaved);
                 if (yes.Any(f => f.settings == now.settings)) return false;
                 if (now.settings == null) return true;
-                // (With the package's content only its settings differ: whose content it is was not in doubt.)
-                var same = yes.Select(f => f.settings).Concat(brought[change.Guid].Where(b => Same(b.file.hash) && (b.sure || change.SettingsOnly)).OrderByDescending(b => b.at).Select(b => b.file.settings)).ToList();
+                var same = yes.Select(f => f.settings).Concat(brought[change.Guid].Where(b => Same(b.file.hash)).OrderByDescending(b => b.at).Select(b => b.file.settings)).ToList();
                 if (same.Count == 0) return true;
                 var known = new HashSet<string>(same.Where(s => s != null).Take(1).Concat(packaged[change.Guid]).Where(s => s != null));
                 if (known.Contains(now.settings)) return false;
@@ -130,18 +145,14 @@ namespace Orbiters.MyAvatar.Editor.Gallery
         }
 
         // What the job's item brought to the project, by GUID, and when: not what an installation of it only found there the same,
-        // which stays another's. Not sure: recorded by an earlier version, which took what the file held at that moment (perhaps
-        // painted meanwhile) and did not say what it only found (one another item has too is left out). Nothing tells afterwards,
-        // so it counts only where the file holds what the package has.
-        private static ILookup<string, (GalleryFile file, long at, bool sure)> Brought(GalleryJob job, List<GalleryLedger.Entry> entries)
-        {
-            var others = new HashSet<string>(entries.Where(e => !SameItem(job, e)).SelectMany(e => e.files).Select(f => f.guid), StringComparer.OrdinalIgnoreCase);
-            return entries.Where(e => SameItem(job, e)).SelectMany(e =>
+        // which stays another's. An entry of an earlier version (without that list) counts for nothing: it took what the file held at
+        // that moment, perhaps painted meanwhile, and did not say what it only found. Nothing tells afterwards.
+        private static ILookup<string, (GalleryFile file, long at)> Brought(GalleryJob job, List<GalleryLedger.Entry> entries) =>
+            entries.Where(e => e.found != null && SameItem(job, e)).SelectMany(e =>
             {
-                var found = e.found == null ? others : new HashSet<string>(e.found, StringComparer.OrdinalIgnoreCase);
-                return e.files.Where(f => !found.Contains(f.guid)).Concat(e.replaced).Select(f => (file: f, at: e.installedAt, sure: e.found != null));
+                var found = new HashSet<string>(e.found, StringComparer.OrdinalIgnoreCase);
+                return e.files.Where(f => !found.Contains(f.guid)).Concat(e.replaced).Select(f => (file: f, at: e.installedAt));
             }).ToLookup(b => b.file.guid, StringComparer.OrdinalIgnoreCase);
-        }
 
         // Whether an installation in the ledger is of the job's item: asset ids are their server's, which an earlier version did not
         // record (the item's name tells then). A creator's test has none.
@@ -195,14 +206,15 @@ namespace Orbiters.MyAvatar.Editor.Gallery
                     job.importing = true; GalleryJournal.Save(job);
                     // Last: other imports may have gone first, and the person works on meanwhile.
                     var places = Places(check.files);
-                    if (Stamp(root, places) != check.stamp || Unsaved(places).Count > 0) throw new ChangedSinceChecked();
+                    var changed = Stamp(root, places, Unsaved(places)).Except(check.stamp).Select(line => line.Split('|')[0]).ToList();
+                    if (changed.Count > 0) throw new ChangedSinceChecked { paths = changed };
                     readOnly = places.Select(p => Path.Combine(root, p)).Where(p => System.IO.File.Exists(p) && new FileInfo(p).IsReadOnly).ToList();
                 });
             }
-            catch (ChangedSinceChecked)
+            catch (ChangedSinceChecked since)
             {
                 job.importing = false;
-                if (Again(job, new string[0])) Move(job, GalleryJob.Preview, "Checking your project…", 0.5f);
+                if (Again(job, since.paths)) Move(job, GalleryJob.Preview, "Checking your project…", 0.5f);
                 return;
             }
             catch (OperationCanceledException) when (job.importing)
