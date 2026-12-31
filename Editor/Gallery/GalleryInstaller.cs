@@ -477,6 +477,7 @@ namespace Orbiters.MyAvatar.Editor.Gallery
             job.stage = stage; job.status = status; job.waiting = null; job.importing = false; job.installingDependencies = false;
             job.packages = null;
             if (stage != GalleryJob.Failed) DeleteStaged(job);
+            DeleteCopy(job);
             // A journal that cannot be written stops the job here; the card still shows how it ended until Unity reloads.
             try { GalleryJournal.Save(job); }
             catch (IOException ex)

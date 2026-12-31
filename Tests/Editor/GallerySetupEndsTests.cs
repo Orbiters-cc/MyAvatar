@@ -566,8 +566,37 @@ namespace Orbiters.MyAvatar.Editor.Tests
             return packages.ToArray();
         }
 
-        // Changed in Unity's Inspector and not saved: the file on disk is still the item's.
-        [UnityTest] public IEnumerator AnEditThatIsNotSavedYetIsAskedAbout()
+        // A creator's test of a package downloads nothing, so nothing made the folder yet that the copy to import goes to. The copy
+        // is gone when the import fails, and a retry makes it again.
+        [UnityTest] public IEnumerator ALocalPackageIsImportedWithoutADownloadFolder()
+        {
+            var (packages, prefab, texture) = Item("Scarf", Red);
+            MyAvatar first = Avatar(), second = Avatar("Second");
+            GalleryJob Local(MyAvatar avatar) => GalleryInstaller.StartLocal(avatar, "Scarf", packages[0], UnityPackageFiles.FileHash(packages[0]), Asset(packages[0], prefab).fit.variants[0].manifest, "default", null, 0);
+            var job = Local(first);
+            yield return Until(() => job.Terminal || job.Waiting);
+            Assert.AreEqual(GalleryJob.Complete, job.stage, job.questionSummary ?? job.error);
+            Assert.IsTrue(AssetDatabase.DeleteAsset(texture));
+            DirectoryAssert.DoesNotExist(GalleryApi.StagingFolder);
+            void Stop(GalleryJob changed) { if (changed.importing) throw new IOException("Stopped by the test"); }
+            GalleryJournal.Changed += Stop;
+            try
+            {
+                job = Local(second);
+                yield return Until(() => job.Terminal || job.Waiting);
+            }
+            finally { GalleryJournal.Changed -= Stop; }
+            Assert.AreEqual((GalleryJob.Failed, "Stopped by the test"), (job.stage, job.error));
+            CollectionAssert.IsEmpty(Directory.GetFiles(GalleryApi.StagingFolder));
+            GalleryInstaller.Retry(job);
+            yield return Until(() => job.Terminal || job.Waiting);
+            Assert.AreEqual(GalleryJob.Complete, job.stage, job.questionSummary ?? job.error);
+            FileAssert.Exists(texture);
+            CollectionAssert.IsEmpty(Directory.GetFiles(GalleryApi.StagingFolder));
+        }
+
+        // Changed in Unity's Inspector and not saved, on the prefab or on a material kept inside it: the file on disk is still the item's.
+        [UnityTest] public IEnumerator AnEditThatIsNotSavedYetIsAskedAbout([Values(false, true)] bool inside)
         {
             string item = folder + "/Cuff.prefab", prefab = null;
             var packages = Versions("Cuff", 2, new[] { item }, version =>
@@ -576,27 +605,30 @@ namespace Orbiters.MyAvatar.Editor.Tests
                 made.transform.localPosition = Vector3.up * version;
                 PrefabUtility.SaveAsPrefabAsset(made, item); UnityEngine.Object.DestroyImmediate(made);
                 prefab = AssetDatabase.AssetPathToGUID(item);
+                if (inside && !AssetDatabase.LoadAssetAtPath<Material>(item)) AssetDatabase.AddObjectToAsset(new Material(Shader.Find("Standard")), item);
             });
+            Vector3 Value() => inside ? (Vector3)AssetDatabase.LoadAssetAtPath<Material>(item).mainTextureScale : AssetDatabase.LoadAssetAtPath<GameObject>(item).transform.localScale;
             var avatar = Avatar();
             var job = Start(avatar, Asset(packages[0], prefab));
             yield return Until(() => job.Terminal || job.Waiting);
-            var asset = AssetDatabase.LoadAssetAtPath<GameObject>(item);
-            asset.transform.localScale = Vector3.one * 2;
-            EditorUtility.SetDirty(asset.transform);
+            var before = Value();
+            var transform = AssetDatabase.LoadAssetAtPath<GameObject>(item).transform; var material = AssetDatabase.LoadAssetAtPath<Material>(item);
+            if (inside) material.mainTextureScale *= 2; else transform.localScale *= 2;
+            EditorUtility.SetDirty(inside ? (UnityEngine.Object)material : transform);
             var onDisk = File.ReadAllBytes(item);
             job = GalleryInstaller.Update(avatar, Asset(packages[1], prefab, "1.0.1"), GalleryInstaller.Installed(avatar).Single().receipt);
             yield return Until(() => job.Terminal || job.Waiting);
             Assert.AreEqual("conflicts", job.waiting, job.stage + " " + job.error);
             CollectionAssert.AreEqual(new[] { item }, job.questionLines);
             GalleryInstaller.Answer(job, false);
-            Assert.AreEqual(Vector3.one * 2, AssetDatabase.LoadAssetAtPath<GameObject>(item).transform.localScale);
+            Assert.AreEqual(before * 2, Value());
             CollectionAssert.AreEqual(onDisk, File.ReadAllBytes(item), "nothing was changed");
             job = GalleryInstaller.Update(avatar, Asset(packages[1], prefab, "1.0.1"), GalleryInstaller.Installed(avatar).Single().receipt);
             yield return Until(() => job.Terminal || job.Waiting);
             GalleryInstaller.Answer(job, true);
             yield return Until(() => job.Terminal || job.Waiting);
             Assert.AreEqual(GalleryJob.Complete, job.stage, job.questionSummary ?? job.error);
-            Assert.AreEqual((Vector3.one, Vector3.up), (AssetDatabase.LoadAssetAtPath<GameObject>(item).transform.localScale, AssetDatabase.LoadAssetAtPath<GameObject>(item).transform.localPosition));
+            Assert.AreEqual((before, Vector3.up), (Value(), AssetDatabase.LoadAssetAtPath<GameObject>(item).transform.localPosition));
         }
 
         // Unity marks some files as edited by itself (a trial with N4N0, 2026-12: its shader and custom render textures), before the
