@@ -118,7 +118,7 @@ namespace Orbiters.MyAvatar.Editor.Tests
             }
             string guid = AssetDatabase.AssetPathToGUID(path);
             string package = Path.Combine(temp, name + ".unitypackage");
-            AssetDatabase.ExportPackage(paths.ToArray(), package, ExportPackageOptions.Default);
+            TestPackages.Export(paths.ToArray(), package);
             if (!keepInProject) foreach (string file in paths) AssetDatabase.DeleteAsset(file);
             return (package, guid, path);
         }
@@ -502,7 +502,7 @@ namespace Orbiters.MyAvatar.Editor.Tests
             File.WriteAllText(Orbiters.Toolkit.Editor.VRChat.Attachments.ItemSettings.PathFor(path), JacketSettings);
             AssetDatabase.ImportAsset(Orbiters.Toolkit.Editor.VRChat.Attachments.ItemSettings.PathFor(path));
             string package = Path.Combine(temp, "Jacket " + version + ".unitypackage");
-            AssetDatabase.ExportPackage(new[] { dir, shared }, package, ExportPackageOptions.Recurse);
+            TestPackages.Export(AssetDatabase.FindAssets("", new[] { dir }).Select(AssetDatabase.GUIDToAssetPath).Where(p => !AssetDatabase.IsValidFolder(p)).Distinct().Append(shared).ToArray(), package);
             return (package, AssetDatabase.AssetPathToGUID(path), dir);
         }
 

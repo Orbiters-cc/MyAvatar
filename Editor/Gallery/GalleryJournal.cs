@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using Newtonsoft.Json;
+using Orbiters.Toolkit.Editor;
 using UnityEngine;
 
 namespace Orbiters.MyAvatar.Editor.Gallery
@@ -19,6 +20,10 @@ namespace Orbiters.MyAvatar.Editor.Gallery
 
         public string id, avatar, scenePath, avatarName;
         public int instance;
+        /// <summary>The editor session <see cref="instance"/> was read in (<see cref="GalleryInstaller.Session"/>): it names the avatar only there.</summary>
+        public string session;
+        /// <summary>The set-up request of Orbiters - N4N0 it carries out (<see cref="GallerySetupRequests"/>'s token), which the desktop reads here too.</summary>
+        public string request;
         public int assetId, releaseId, variantId, creatorId, parameterBits;
         public string assetName, version, setupKey, setupLabel, creatorName, sha256, thumbnail;
         public bool creatorTrusted;
@@ -70,6 +75,8 @@ namespace Orbiters.MyAvatar.Editor.Gallery
     internal sealed class GalleryFile
     {
         public string guid, path, hash;
+        /// <summary>Its import settings when recorded (<see cref="UnityPackageFiles.ImportSettingsHash"/>); null from earlier versions.</summary>
+        public string settings;
         public long bytes;
     }
 
@@ -135,6 +142,8 @@ namespace Orbiters.MyAvatar.Editor.Gallery
             public long installedAt, removedAt;
             public List<GalleryFile> files = new List<GalleryFile>();
             public List<GalleryFile> preexisting = new List<GalleryFile>();
+            /// <summary>Those that were there before, as the import left them: theirs to keep, with this installation's content.</summary>
+            public List<GalleryFile> replaced = new List<GalleryFile>();
         }
 
         private sealed class Store { public List<Entry> entries = new List<Entry>(); }

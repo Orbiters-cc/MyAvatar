@@ -31,10 +31,11 @@ namespace Orbiters.MyAvatar.Editor.Gallery
             // What each file holds in the package: the import is done once the project's files are these.
             var hashes = await Task.Run(() => UnityPackageFiles.AssetHashes(job.packagePath), cancellation);
             job.expected = job.importGuids.Where(hashes.ContainsKey).Select(g => new GalleryFile { guid = g, hash = hashes[g] }).ToList();
-            if (preview.HasConflicts && !job.accepted.Contains("conflicts"))
+            var changed = job.accepted.Contains("conflicts") ? new List<UnityPackagePreview.Change>() : await Task.Run(() => ChangedByThePerson(job, preview, root), cancellation);
+            if (changed.Count > 0)
             {
-                Ask(job, "conflicts", $"Adding {job.assetName} replaces {UnityPackagePreview.Summary(preview.Replaced)} your project already has, for every avatar and scene using them.",
-                    preview.Replaced.Select(c => c.ProjectPath + (c.Moved ? "  (the package names it " + c.PackagePath + ")" : "")));
+                Ask(job, "conflicts", $"Adding {job.assetName} replaces {UnityPackagePreview.Summary(changed)} your project already has, for every avatar and scene using them.",
+                    changed.Select(c => c.ProjectPath + (c.Moved ? "  (the package names it " + c.PackagePath + ")" : "")));
                 return;
             }
             // Entries outside Assets/ (copies of VPM packages) are never imported: a filtered copy holds the rest.
@@ -48,13 +49,42 @@ namespace Orbiters.MyAvatar.Editor.Gallery
             Move(job, GalleryJob.Import, "Importing…", 0.55f);
         }
 
+        /// <summary>
+        /// Of the files the import replaces, those that are not simply the gallery's own from an earlier version: with a content
+        /// no installation brought, or import settings neither an installation nor this package has. The settings My Avatar
+        /// changes itself for VRChat (<see cref="VrchatImportSettings"/>) are nobody's work: it changes them again.
+        /// </summary>
+        private static List<UnityPackagePreview.Change> ChangedByThePerson(GalleryJob job, UnityPackagePreview preview, string root)
+        {
+            if (!preview.HasConflicts) return new List<UnityPackagePreview.Change>();
+            var brought = GalleryLedger.Entries.SelectMany(e => e.files.Concat(e.replaced)).ToLookup(f => f.guid, StringComparer.OrdinalIgnoreCase);
+            var packaged = UnityPackageFiles.ImportSettingsHashes(job.packagePath);
+            return preview.Replaced.Where(change =>
+            {
+                var now = FileRecord(root, change.Guid, change.ProjectPath);
+                if (now?.settings == null) return true;
+                bool content = change.SettingsOnly || brought[change.Guid].Any(f => string.Equals(f.hash, now.hash, StringComparison.OrdinalIgnoreCase));
+                if (!content) return true;
+                var known = new HashSet<string>(brought[change.Guid].Select(f => f.settings).Where(s => s != null));
+                if (packaged.TryGetValue(change.Guid, out string package)) known.Add(package);
+                try { return !VrchatImportSettings.Undone(System.IO.File.ReadAllText(Path.Combine(root, change.ProjectPath) + ".meta")).Any(meta => known.Contains(UnityPackageFiles.ImportSettingsHash(meta))); }
+                catch (IOException) { return true; }
+                catch (UnauthorizedAccessException) { return true; }
+            }).ToList();
+        }
+
         internal static GalleryFile FileRecord(string root, string guid, string path)
         {
             try
             {
                 string full = Path.Combine(root, path);
                 if (!System.IO.File.Exists(full)) return null;
-                return new GalleryFile { guid = guid, path = path, hash = UnityPackageFiles.FileHash(full), bytes = new FileInfo(full).Length };
+                string meta = full + ".meta";
+                return new GalleryFile
+                {
+                    guid = guid, path = path, hash = UnityPackageFiles.FileHash(full), bytes = new FileInfo(full).Length,
+                    settings = System.IO.File.Exists(meta) ? UnityPackageFiles.ImportSettingsHash(System.IO.File.ReadAllText(meta)) : null,
+                };
             }
             catch (IOException) { return null; }
             catch (UnauthorizedAccessException) { return null; }
@@ -134,13 +164,14 @@ namespace Orbiters.MyAvatar.Editor.Gallery
         private static void RecordFiles(GalleryJob job, bool onAvatar)
         {
             string root = GalleryLedger.ProjectRoot;
+            List<GalleryFile> Records(IEnumerable<string> guids) => guids.Select(g => FileRecord(root, g, AssetDatabase.GUIDToAssetPath(g))).Where(f => f != null).ToList();
             var preexisting = new HashSet<string>(job.preexisting.Select(f => f.guid), StringComparer.OrdinalIgnoreCase);
             GalleryLedger.Record(new GalleryLedger.Entry
             {
                 installId = job.id, avatar = job.avatar, avatarName = job.avatarName, assetId = job.assetId, assetName = job.assetName, version = job.version,
                 releaseId = job.releaseId, variantId = job.variantId, installedAt = DateTime.UtcNow.Ticks, removedAt = onAvatar ? 0 : DateTime.UtcNow.Ticks,
                 preexisting = job.preexisting,
-                files = job.importGuids.Where(g => !preexisting.Contains(g)).Select(g => FileRecord(root, g, AssetDatabase.GUIDToAssetPath(g))).Where(f => f != null).ToList(),
+                files = Records(job.importGuids.Where(g => !preexisting.Contains(g))), replaced = Records(job.importGuids.Where(preexisting.Contains)),
             });
         }
 
@@ -322,6 +353,9 @@ namespace Orbiters.MyAvatar.Editor.Gallery
             }
             RecordFiles(job, onAvatar: true);
             Finish(job, GalleryJob.Complete, job.updateOf != null ? $"Updated to {job.version}." : $"{job.assetName} {job.version} is on {job.avatarName}.");
+            // Another installation of it that still asks something (up to 0.11.21 Add could begin a second one) has nothing left to do.
+            foreach (var other in GalleryJournal.All.Where(j => j.Waiting && !j.Terminal && job.assetId > 0 && j.assetId == job.assetId && FindAvatar(j) == avatar &&
+                         GalleryUI.CompareVersions(j.version, job.version) <= 0).ToList()) Drop(other);
             AccessoryService.NotifyChanged(avatar);
         }
 

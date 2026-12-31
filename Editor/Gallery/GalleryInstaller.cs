@@ -8,6 +8,7 @@ using Orbiters.Toolkit.Editor;
 using Orbiters.Toolkit.Editor.VRChat.Parameters;
 using UnityEditor;
 using UnityEngine;
+using UnityEngine.SceneManagement;
 #if MYAVATAR_VPM
 using Orbiters.Toolkit.Editor.Vpm;
 #endif
@@ -53,18 +54,83 @@ namespace Orbiters.MyAvatar.Editor.Gallery
         internal static MyAvatar FindAvatar(GalleryJob job)
         {
             var avatar = EditorUtility.InstanceIDToObject(job.instance) as MyAvatar;
-            if (avatar && AvatarId(avatar) == job.avatar) return avatar;
+            // In the session that started it the object is the avatar, whatever its id became (its scene saved under another name).
+            if (avatar && (AvatarId(avatar) == job.avatar || job.session == Session && !EditorApplication.isPlaying)) return avatar;
             return GlobalObjectId.TryParse(job.avatar, out var id) ? GlobalObjectId.GlobalObjectIdentifierToObjectSlow(id) as MyAvatar : null;
+        }
+
+        /// <summary>This run of the editor: instance ids mean nothing in the next one.</summary>
+        internal static string Session
+        {
+            get
+            {
+                const string key = "Orbiters.MyAvatar.Gallery.Session";
+                string session = SessionState.GetString(key, "");
+                if (session.Length == 0) SessionState.SetString(key, session = Guid.NewGuid().ToString("N"));
+                return session;
+            }
+        }
+
+        /// <summary>
+        /// An avatar's id names its scene's file, so it changes once the scene is saved for the first time or under another name.
+        /// The job goes on under the id its avatar has now: its card, its question and the job still find each other.
+        /// </summary>
+        private static void Follow(GalleryJob job, MyAvatar avatar)
+        {
+            string id = AvatarId(avatar);
+            if (job.avatar == id && job.session == Session) return;
+            job.avatar = id; job.instance = avatar.GetInstanceID(); job.session = Session; job.scenePath = avatar.gameObject.scene.path;
+            GalleryJournal.Save(job);
+        }
+
+        private static void FollowSaved()
+        {
+            foreach (var job in GalleryJournal.All.Where(j => !j.Terminal || j.stage == GalleryJob.Failed).ToList())
+            {
+                var avatar = FindAvatar(job);
+                if (!avatar) continue;
+                try { Follow(job, avatar); }
+                catch (IOException ex) { Debug.LogWarning("[My Avatar] " + job.assetName + ": " + ex.Message + "."); }
+            }
+        }
+
+        /// <summary>Whether the job's avatar is nowhere although its scene is open: nobody could answer the job, or end it.</summary>
+        private static bool Gone(GalleryJob job) => !EditorApplication.isPlayingOrWillChangePlaymode && job.scenePath != null && !FindAvatar(job) &&
+            (job.scenePath.Length == 0 || SceneManager.GetSceneByPath(job.scenePath).isLoaded);
+
+        /// <summary>Ends a job whose avatar is gone; true when it did.</summary>
+        internal static bool EndIfGone(GalleryJob job)
+        {
+            if (job.Terminal || !Gone(job)) return false;
+            Fail(job, $"{job.avatarName} is no longer in its scene, or My Avatar is no longer on it (the scene was closed without saving it, or it was removed). Add {job.assetName} again.", report: false);
+            return true;
+        }
+
+        /// <summary>Ends a job that waits for an answer nobody needs any more: the avatar has the item another way.</summary>
+        internal static void Drop(GalleryJob job)
+        {
+            if (job != null && job.Waiting) Finish(job, GalleryJob.Cancelled, $"{job.assetName} is on {job.avatarName} already.");
         }
 
         /// <summary>Starts installing a package of a gallery asset on the avatar (or updating an installation).</summary>
         internal static GalleryJob Start(MyAvatar avatar, GalleryAsset asset, GalleryRelease release, GalleryVariant variant, string setupKey, string updateOf = null)
         {
             var setup = variant.manifest?.Setup(setupKey);
+            // Under way on this avatar already (Orbiters - N4N0 asked for it and the person pressed Add as well): one
+            // installation, one question. One that waits with another version or setup makes room for this one.
+            string request = null;
+            var running = GalleryJournal.All.FirstOrDefault(j => !j.Terminal && asset.id > 0 && j.assetId == asset.id && FindAvatar(j) == avatar);
+            if (running != null)
+            {
+                bool same = running.releaseId == release.id && running.variantId == variant.id && running.setupKey == setup?.key && running.updateOf == updateOf;
+                if (same || !running.Waiting) { _ = RunAsync(running); return running; }
+                request = running.request;
+                Finish(running, GalleryJob.Cancelled, CancelledText(running));
+            }
             var job = new GalleryJob
             {
                 id = Guid.NewGuid().ToString("N"), avatar = AvatarId(avatar), instance = avatar.GetInstanceID(), avatarName = avatar.name,
-                scenePath = avatar.gameObject.scene.path,
+                scenePath = avatar.gameObject.scene.path, session = Session, request = request,
                 assetId = asset.id, releaseId = release.id, variantId = variant.id, assetName = asset.name, version = release.version,
                 creatorId = asset.creator?.id ?? 0, creatorName = asset.creator?.username, creatorTrusted = asset.creator?.trusted == true,
                 thumbnail = asset.thumbnail, sha256 = variant.sha256, sizeBytes = variant.sizeBytes, parameterBits = variant.parameterBits,
@@ -101,7 +167,7 @@ namespace Orbiters.MyAvatar.Editor.Gallery
             var job = new GalleryJob
             {
                 id = Guid.NewGuid().ToString("N"), avatar = AvatarId(avatar), instance = avatar.GetInstanceID(), avatarName = avatar.name,
-                scenePath = avatar.gameObject.scene.path, assetName = name + " (test)", version = "test", sha256 = sha256,
+                scenePath = avatar.gameObject.scene.path, session = Session, assetName = name + " (test)", version = "test", sha256 = sha256,
                 creatorId = ContentTrust.SignedInUserId(), creatorTrusted = true, packagePath = packagePath, parameterBits = parameterBits,
                 platforms = new List<string> { AvatarPlatform.Current }, dependencies = dependencies ?? new List<GalleryDependency>(),
                 manifest = manifest ?? new GalleryManifest(), setupKey = setup?.key, setupLabel = setup?.label,
@@ -120,9 +186,20 @@ namespace Orbiters.MyAvatar.Editor.Gallery
             if (job.waiting == PackagesQuestion) { ApprovePackages(job); return; }
             // Answered by signing in (SignedInNow), never by a click alone.
             if (job.waiting == SignInQuestion) { if (SignedIn()) Continue(job); return; }
-            job.accepted.Add(job.waiting);
-            job.waiting = null; job.questionLines.Clear(); job.questionSummary = null;
-            GalleryJournal.Save(job);
+            var (question, summary, lines, status) = (job.waiting, job.questionSummary, job.questionLines, job.status);
+            job.accepted.Add(question);
+            job.waiting = null; job.questionLines = new List<string>(); job.questionSummary = null;
+            // Not the question's words any more: the card and Orbiters - N4N0 show what it does now.
+            job.status = "Checking your project…";
+            try { GalleryJournal.Save(job); }
+            catch (IOException)
+            {
+                // Not written: it still asks, instead of a job that neither runs nor waits.
+                job.accepted.Remove(question);
+                job.waiting = question; job.questionSummary = summary; job.questionLines = lines; job.status = status;
+                GalleryJournal.Notify(job);
+                throw;
+            }
             _ = RunAsync(job);
         }
 
@@ -184,6 +261,8 @@ namespace Orbiters.MyAvatar.Editor.Gallery
                     if (job.cancelRequested && !job.importing) { Finish(job, GalleryJob.Cancelled, CancelledText(job)); break; }
                     var avatar = FindAvatar(job);
                     if (avatar) hold ??= AvatarWork.TryEnter(avatar, AvatarWork.Kind.Gallery);
+                    if (avatar) Follow(job, avatar);
+                    else if (EndIfGone(job)) break;
                     if (!avatar)
                     {
                         // The avatar's scene is closed: the job waits for it instead of failing.
@@ -620,6 +699,7 @@ namespace Orbiters.MyAvatar.Editor.Gallery
         {
             EditorApplication.delayCall += Resume;
             AuthenticationService.Changed += SignedInNow;
+            UnityEditor.SceneManagement.EditorSceneManager.sceneSaved += _ => FollowSaved();
             // A job waiting for its avatar's scene continues when the scene opens.
             UnityEditor.SceneManagement.EditorSceneManager.sceneOpened += (scene, mode) => EditorApplication.delayCall += Resume;
         }

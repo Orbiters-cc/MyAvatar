@@ -189,6 +189,15 @@ namespace Orbiters.MyAvatar.Editor
             return done;
         }
 
+        /// <summary>A file's .meta as it is, and as it may have been before <see cref="Fix"/> changed it.</summary>
+        internal static IEnumerable<string> Undone(string meta)
+        {
+            var fixes = meta.Contains("\nTextureImporter:") ? new[] { "streamingMipmaps" }
+                : meta.Contains("\nModelImporter:") ? new[] { "isReadable", "legacyComputeAllNormalsFromSmoothingGroupsWhenMeshHasBlendShapes" } : new string[0];
+            for (int set = 0; set < 1 << fixes.Length; set++)
+                yield return fixes.Where((_, i) => (set & 1 << i) != 0).Aggregate(meta, (text, fix) => text.Replace(" " + fix + ": 1", " " + fix + ": 0"));
+        }
+
         // Unity may accept a change to an importer in memory even though its .meta cannot be saved.
         private static bool Editable(AssetImporter importer)
         {
