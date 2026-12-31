@@ -754,6 +754,37 @@ namespace Orbiters.MyAvatar.Editor.Gallery
             }
         }
 
+        /// <summary>
+        /// Deletes the downloads no job of the journal needs any more: a failed one keeps its package for a retry, and is
+        /// forgotten after a day (<see cref="GalleryJournal.Load"/>). Any thread.
+        /// </summary>
+        internal static void SweepDownloads(string folder, ICollection<string> jobIds)
+        {
+            try
+            {
+                if (!Directory.Exists(folder)) return;
+                foreach (string file in Directory.GetFiles(folder))
+                {
+                    string name = Path.GetFileName(file);
+                    if (jobIds.Any(id => name.StartsWith(id, StringComparison.OrdinalIgnoreCase)) || File.GetLastWriteTimeUtc(file) > DateTime.UtcNow.AddDays(-1)) continue;
+                    try { File.Delete(file); }
+                    catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException) { }
+                }
+            }
+            catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException) { }
+        }
+
+        // Once per editor session.
+        private const string SweptKey = "Orbiters.MyAvatar.Gallery.DownloadsSwept";
+        private static void SweepDownloadsOnce()
+        {
+            if (SessionState.GetBool(SweptKey, false)) return;
+            SessionState.SetBool(SweptKey, true);
+            string folder = GalleryApi.StagingFolder;
+            var ids = GalleryJournal.All.Select(j => j.id).Where(id => !string.IsNullOrEmpty(id)).ToList();
+            _ = Task.Run(() => SweepDownloads(folder, ids));
+        }
+
         // ---- Resume after a reload or restart ----
 
         [InitializeOnLoadMethod]
@@ -774,6 +805,7 @@ namespace Orbiters.MyAvatar.Editor.Gallery
             foreach (var job in GalleryJournal.All.Where(j => !j.Terminal && !j.Waiting).ToList())
                 if (Running.Contains(job.id) || !EndIfOnAlready(job)) _ = RunAsync(job);
             SignedInNow();
+            SweepDownloadsOnce();
         }
     }
 }

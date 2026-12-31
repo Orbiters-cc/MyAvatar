@@ -1,5 +1,14 @@
 # My Avatar
 
+## 0.11.22 — 2026-12-31
+
+- **Adding a gallery item from Orbiters - N4N0 ends once the avatar has it.** It could stay at "working" for good, for example after the
+  scene was saved under another name or the item was put on by hand meanwhile.
+- An installation replaces only files the item itself brought. It asks before replacing one you edited, saved or not, and never adds a
+  second copy of the item.
+- Gallery downloads left behind by an installation that failed and was never retried are deleted after a day.
+- Needs Orbiters Toolkit 0.5.45.
+
 ## 0.11.21 — 2026-12-31
 
 - Removing an avatar while its Inspector was still filling in no longer writes an error to the Console.

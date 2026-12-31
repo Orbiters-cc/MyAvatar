@@ -34,6 +34,28 @@ namespace Orbiters.MyAvatar.Editor.Tests
         private Func<bool> signedIn;
         private static readonly string[] Stores = { "gallery-jobs.json", "gallery-ledger.json" };
 
+        // A failed job keeps its download for a retry; once the journal forgot the job, nothing deleted it.
+        [Test] public void DownloadsOfForgottenJobsAreDeletedTheOthersStay()
+        {
+            string folder = Path.Combine(Path.GetTempPath(), "MyAvatarDownloads-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(folder);
+            try
+            {
+                string Make(string name, int daysOld)
+                {
+                    string path = Path.Combine(folder, name);
+                    File.WriteAllText(path, "package"); File.SetLastWriteTimeUtc(path, DateTime.UtcNow.AddDays(-daysOld));
+                    return path;
+                }
+                string forgotten = Make("aaa.unitypackage", 3), assets = Make("aaa-assets.unitypackage", 3), unfinished = Make("aaa-assets.unitypackage.tmp", 3), kept = Make("bbb.unitypackage", 3), copy = Make("bbb-assets.unitypackage", 3), recent = Make("ccc.unitypackage", 0);
+                GalleryInstaller.SweepDownloads(folder, new[] { "bbb" });
+                Assert.That(File.Exists(forgotten) || File.Exists(assets) || File.Exists(unfinished), Is.False);
+                Assert.That(File.Exists(kept) && File.Exists(copy), Is.True, "its job may still be retried, or waits for an answer");
+                Assert.That(File.Exists(recent), Is.True, "just downloaded");
+            }
+            finally { Directory.Delete(folder, true); }
+        }
+
         [SetUp] public void SetUp()
         {
             scene = EditorSceneManager.NewPreviewScene();
