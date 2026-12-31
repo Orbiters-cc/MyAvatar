@@ -23,14 +23,17 @@ namespace Orbiters.MyAvatar.Editor.Gallery
         private const int MostAgain = 5;
         private sealed class ChangedSinceChecked : Exception { public List<string> paths; }
 
-        private static List<string> Places(List<(string guid, string path)> files) =>
-            files.Select(f => AssetDatabase.GUIDToAssetPath(f.guid) is string path && path.Length > 0 ? path : f.path)
+        // (Of a file deleted since, Unity may still say where it was.)
+        private static List<string> Places(string root, List<(string guid, string path)> files) =>
+            files.Select(f => AssetDatabase.GUIDToAssetPath(f.guid) is string path && path.Length > 0 &&
+                (System.IO.File.Exists(Path.Combine(root, path)) || Directory.Exists(Path.Combine(root, path))) ? path : f.path)
                 .Where(p => p.StartsWith("Assets/", StringComparison.Ordinal)).ToList();
 
         /// <summary>
         /// What the person changed in Unity and did not save yet (a material's colour), by path: it is not in the file, which looks
-        /// untouched, and the import would lose it. Never saved here: they may not want it. Each further edit changes the value, which
-        /// means nothing in another run of the editor.
+        /// untouched, and the import would lose it. Never saved here: they may not want it. Each further edit changes the value.
+        /// Unity's mark alone says little: it marks some by itself (shaders, custom render textures), so what is loaded is compared
+        /// with the file. What Unity never writes from memory (a shader's source, a model's or picture's parts) has no such edits.
         /// </summary>
         internal static Dictionary<string, string> Unsaved(List<string> places)
         {
@@ -38,10 +41,65 @@ namespace Orbiters.MyAvatar.Editor.Gallery
             // (A scene's objects are not loaded this way.)
             foreach (string path in places.Where(p => !p.EndsWith(".unity", StringComparison.OrdinalIgnoreCase) && AssetDatabase.IsMainAssetAtPathLoaded(p)))
             {
-                long edits = AssetDatabase.LoadAllAssetsAtPath(path).Where(o => o && EditorUtility.IsDirty(o)).Sum(o => (long)EditorUtility.GetDirtyCount(o));
-                if (edits > 0) unsaved[path] = Session + " " + edits;
+                var main = AssetDatabase.LoadMainAssetAtPath(path);
+                bool prefab = path.EndsWith(".prefab", StringComparison.OrdinalIgnoreCase) && main is GameObject;
+                if (!prefab && !(main && AssetDatabase.IsNativeAsset(main))) continue;
+                var loaded = AssetDatabase.LoadAllAssetsAtPath(path).Where(o => o).ToList();
+                if (loaded.Any(EditorUtility.IsDirty) && Edited(path, main, prefab, loaded) is string edits) unsaved[path] = edits;
             }
             return unsaved;
+        }
+
+        // A hash of what is loaded, or null when it is what the file holds: read a second time, apart from the project's assets. Where the
+        // two cannot be told to be the same (an animator controller's states name each other) it counts as edited.
+        private static string Edited(string path, UnityEngine.Object main, bool prefab, List<UnityEngine.Object> loaded)
+        {
+            List<UnityEngine.Object> Parts(GameObject root) => root.GetComponentsInChildren<Transform>(true)
+                .SelectMany(t => new UnityEngine.Object[] { t.gameObject }.Concat(t.GetComponents<Component>())).Where(o => o).ToList();
+            string guid = AssetDatabase.AssetPathToGUID(path);
+            long Id(UnityEngine.Object o) => AssetDatabase.TryGetGUIDAndLocalFileIdentifier(o, out string _, out long id) ? id : 0;
+            // As text, with the objects' references to each other by their place in the list.
+            List<string> Texts(List<UnityEngine.Object> objects)
+            {
+                var instances = objects.Select((o, i) => (key: o.GetInstanceID().ToString(), i)).ToDictionary(p => p.key, p => p.i);
+                var ids = objects.Select((o, i) => (key: Id(o).ToString(), i)).GroupBy(p => p.key).ToDictionary(g => g.Key, g => g.First().i);
+                string Named(string text, string pattern, Dictionary<string, int> known) =>
+                    System.Text.RegularExpressions.Regex.Replace(text, pattern, m => known.TryGetValue(m.Groups[1].Value, out int i) ? "#" + i : m.Value);
+                return objects.Select(o => Named(Named(EditorJsonUtility.ToJson(o), "\\{\"instanceID\":(-?\\d+)\\}", instances),
+                    "\\{\"fileID\":(-?\\d+),\"guid\":\"" + guid + "\",\"type\":\\d+\\}", ids)).ToList();
+            }
+            GameObject contents = null;
+            var file = new List<UnityEngine.Object>();
+            List<string> now = null;
+            try
+            {
+                if (prefab)
+                {
+                    loaded = Parts((GameObject)main);
+                    now = Texts(loaded);
+                    file = Parts(contents = PrefabUtility.LoadPrefabContents(path));
+                }
+                else
+                {
+                    // In the file's order, as they are read from it.
+                    if (loaded.Count > 1)
+                    {
+                        var order = System.Text.RegularExpressions.Regex.Matches(System.IO.File.ReadAllText(path), "^--- !u!\\d+ &(-?\\d+)", System.Text.RegularExpressions.RegexOptions.Multiline)
+                            .Cast<System.Text.RegularExpressions.Match>().Select((m, i) => (id: m.Groups[1].Value, i)).GroupBy(p => p.id).ToDictionary(g => g.Key, g => g.First().i);
+                        loaded = loaded.OrderBy(o => order.TryGetValue(Id(o).ToString(), out int at) ? at : int.MaxValue).ToList();
+                    }
+                    now = Texts(loaded);
+                    file = UnityEditorInternal.InternalEditorUtility.LoadSerializedFileAndForget(Path.GetFullPath(path)).Where(o => o).ToList();
+                }
+                if (Texts(file).SequenceEqual(now)) return null;
+            }
+            catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException || ex is ArgumentException) { }
+            finally
+            {
+                if (contents) PrefabUtility.UnloadPrefabContents(contents);
+                else foreach (var o in file) if (o && !EditorUtility.IsPersistent(o)) UnityEngine.Object.DestroyImmediate(o);
+            }
+            return Hash128.Compute(string.Join("\n", now ?? new List<string>())).ToString();
         }
 
         // A line for each file. Every save changes it; whether the content differs is for the check to say.
@@ -66,7 +124,7 @@ namespace Orbiters.MyAvatar.Editor.Gallery
             var index = await Task.Run(() => UnityPackageIndex.Read(job.packagePath), cancellation);
             string project = GalleryLedger.ProjectRoot;
             var files = index.Entries.Where(e => e.Path.StartsWith("Assets/", StringComparison.Ordinal)).Select(e => (e.Guid, e.Path)).ToList();
-            var places = Places(files);
+            var places = Places(project, files);
             var unsaved = Unsaved(places);
             Checked[job.id] = (files, await Task.Run(() => Stamp(project, places, unsaved), cancellation));
             var preview = await UnityPackagePreview.CreateAsync(job.packagePath, index, cancellation);
@@ -83,12 +141,13 @@ namespace Orbiters.MyAvatar.Editor.Gallery
             var settings = preview.HasConflicts ? await Task.Run(() => UnityPackageFiles.ImportSettingsHashes(job.packagePath), cancellation) : new Dictionary<string, string>();
             job.expected = job.importGuids.Where(hashes.ContainsKey)
                 .Select(g => new GalleryFile { guid = g, hash = hashes[g], settings = settings.TryGetValue(g, out string s) ? s : null }).ToList();
+            job.unchanged = preview.Unchanged.Select(c => c.Guid).ToList();
             job.settled = !preview.HasConflicts;
             var brought = Brought(job, entries);
             job.found = preview.Unchanged.Where(c => !brought[c.Guid].Any(b => hashes.TryGetValue(c.Guid, out string hash) && string.Equals(b.file.hash, hash, StringComparison.OrdinalIgnoreCase)))
                 .Select(c => c.Guid).ToList();
             var changed = new List<(UnityPackagePreview.Change change, GalleryFile now)>();
-            if (preview.HasConflicts || unsaved.Count > 0)
+            if (preview.HasConflicts)
             {
                 bool fixes = OrbitersFeatures.IsEnabled(VrchatImportSettings.Feature);
                 changed = await Task.Run(() => ChangedByThePerson(job, preview, root, brought, unsaved, fixes), cancellation);
@@ -101,15 +160,49 @@ namespace Orbiters.MyAvatar.Editor.Gallery
                     changed.Select(c => c.change).Select(c => c.ProjectPath + (c.Moved ? "  (the package names it " + c.PackagePath + ")" : "")));
                 return;
             }
-            // Entries outside Assets/ (copies of VPM packages) are never imported: a filtered copy holds the rest.
-            if (preview.Skipped.Count > 0)
+            // Never imported: entries outside Assets/ (copies of VPM packages), and what the project has already as the package has it
+            // (an edit of it that is not saved yet stays). A copy of the package holds the rest, each where the project keeps it: by
+            // itself Unity follows no moved file, it writes another one at the package's path.
+            var write = preview.Added.Concat(preview.Replaced).ToList();
+            if (write.Count == 0) { Imported(job); return; }
+            var moved = preview.Replaced.Where(c => c.Moved).ToDictionary(c => c.Guid, c => c.ProjectPath, StringComparer.OrdinalIgnoreCase);
+            if (preview.Skipped.Count + preview.Unchanged.Count + moved.Count > 0)
             {
                 job.importPath = Path.Combine(GalleryApi.StagingFolder, job.id + "-assets.unitypackage");
-                var keep = new HashSet<string>(job.importGuids, StringComparer.OrdinalIgnoreCase);
-                await Task.Run(() => UnityPackageFiles.CopyEntries(job.packagePath, job.importPath, keep), cancellation);
+                var keep = new HashSet<string>(write.Select(c => c.Guid), StringComparer.OrdinalIgnoreCase);
+                await Task.Run(() => CopyPackage(job.packagePath, job.importPath, keep, moved), cancellation);
             }
             else job.importPath = job.packagePath;
             Move(job, GalleryJob.Import, "Importing…", 0.55f);
+        }
+
+        /// <summary>Writes a package of the entries of <paramref name="keep"/>, those of <paramref name="paths"/> naming another path.</summary>
+        private static void CopyPackage(string source, string destination, ISet<string> keep, IReadOnlyDictionary<string, string> paths)
+        {
+            using (var output = new System.IO.Compression.GZipStream(System.IO.File.Create(destination), System.IO.Compression.CompressionLevel.Fastest))
+            {
+                UnityPackageReader.Read(source, null, record =>
+                {
+                    if (!keep.Contains(record.Guid)) return;
+                    var (header, content, size) = (record.Header, record.Content, record.Size);
+                    if (record.Part == UnityPackageReader.Part.Pathname && paths.TryGetValue(record.Guid, out string path))
+                    {
+                        byte[] text = System.Text.Encoding.UTF8.GetBytes(path);
+                        header = (byte[])header.Clone();
+                        (content, size) = (new MemoryStream(text, false), text.Length);
+                        // The tar header (the last 512 bytes): the size, and the checksum, counted with its own field as spaces.
+                        int at = header.Length - 512;
+                        System.Text.Encoding.ASCII.GetBytes(Convert.ToString(size, 8).PadLeft(11, '0') + "\0", 0, 12, header, at + 124);
+                        System.Text.Encoding.ASCII.GetBytes("        ", 0, 8, header, at + 148);
+                        System.Text.Encoding.ASCII.GetBytes(Convert.ToString(header.Skip(at).Sum(b => b), 8).PadLeft(6, '0') + "\0 ", 0, 8, header, at + 148);
+                    }
+                    output.Write(header, 0, header.Length);
+                    content.CopyTo(output);
+                    int padding = (int)((512 - size % 512) % 512);
+                    output.Write(new byte[padding], 0, padding);
+                });
+                output.Write(new byte[1024], 0, 1024);
+            }
         }
 
         /// <summary>
@@ -123,7 +216,7 @@ namespace Orbiters.MyAvatar.Editor.Gallery
         private static List<(UnityPackagePreview.Change change, GalleryFile now)> ChangedByThePerson(GalleryJob job, UnityPackagePreview preview, string root, ILookup<string, (GalleryFile file, long at)> brought, Dictionary<string, string> unsaved, bool fixes)
         {
             var packaged = job.expected.ToLookup(f => f.guid, f => f.settings, StringComparer.OrdinalIgnoreCase);
-            return preview.Replaced.Concat(preview.Unchanged.Where(c => unsaved.ContainsKey(c.ProjectPath))).Select(change => (change, now: FileRecord(root, change.Guid, change.ProjectPath))).Where(file =>
+            return preview.Replaced.Select(change => (change, now: FileRecord(root, change.Guid, change.ProjectPath))).Where(file =>
             {
                 var (change, now) = file;
                 if (now == null) return true;
@@ -205,10 +298,10 @@ namespace Orbiters.MyAvatar.Editor.Gallery
                 {
                     job.importing = true; GalleryJournal.Save(job);
                     // Last: other imports may have gone first, and the person works on meanwhile.
-                    var places = Places(check.files);
+                    var places = Places(root, check.files);
                     var changed = Stamp(root, places, Unsaved(places)).Except(check.stamp).Select(line => line.Split('|')[0]).ToList();
                     if (changed.Count > 0) throw new ChangedSinceChecked { paths = changed };
-                    readOnly = places.Select(p => Path.Combine(root, p)).Where(p => System.IO.File.Exists(p) && new FileInfo(p).IsReadOnly).ToList();
+                    readOnly = places.SelectMany(p => new[] { Path.Combine(root, p), Path.Combine(root, p) + ".meta" }).Where(p => System.IO.File.Exists(p) && new FileInfo(p).IsReadOnly).ToList();
                 });
             }
             catch (ChangedSinceChecked since)
@@ -255,10 +348,11 @@ namespace Orbiters.MyAvatar.Editor.Gallery
             Move(job, GalleryJob.Attach, "Adding it to the avatar…", 0.85f);
         }
 
-        /// <summary>The package's files the project does not hold as the package has them (missing or other content).</summary>
+        /// <summary>The package's files the project does not hold as the package has them (missing, or imported with other content).</summary>
         internal static async Task<List<string>> Mismatched(GalleryJob job, CancellationToken cancellation)
         {
             string root = GalleryLedger.ProjectRoot;
+            var unchanged = new HashSet<string>(job.unchanged, StringComparer.OrdinalIgnoreCase);
             var files = job.expected.Select(f => (f.hash, path: AssetDatabase.GUIDToAssetPath(f.guid), f.guid)).ToList();
             return await Task.Run(() => files.Where(f =>
             {
@@ -266,7 +360,7 @@ namespace Orbiters.MyAvatar.Editor.Gallery
                 if (string.IsNullOrEmpty(f.path)) return true;
                 string full = Path.Combine(root, f.path);
                 if (Directory.Exists(full)) return false;
-                try { return !System.IO.File.Exists(full) || !string.Equals(UnityPackageFiles.FileHash(full), f.hash, StringComparison.OrdinalIgnoreCase); }
+                try { return !System.IO.File.Exists(full) || !unchanged.Contains(f.guid) && !string.Equals(UnityPackageFiles.FileHash(full), f.hash, StringComparison.OrdinalIgnoreCase); }
                 catch (IOException) { return true; }
                 catch (UnauthorizedAccessException) { return true; }
             }).Select(f => string.IsNullOrEmpty(f.path) ? f.guid : f.path).ToList(), cancellation);

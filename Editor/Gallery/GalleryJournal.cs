@@ -67,6 +67,8 @@ namespace Orbiters.MyAvatar.Editor.Gallery
         /// taken as done once the project's files are these.
         /// </summary>
         public List<GalleryFile> expected = new List<GalleryFile>();
+        /// <summary>GUIDs of those the project had with the package's content: not imported, so an edit saved meanwhile is no failed import.</summary>
+        public List<string> unchanged = new List<string>();
         /// <summary>The server and account the job was started with (<see cref="GalleryApi.Context"/>): it never goes on with another by
         /// itself. Started while nobody was signed in, it becomes the account's that signs in.</summary>
         public string context;

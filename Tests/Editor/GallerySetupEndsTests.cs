@@ -551,14 +551,35 @@ namespace Orbiters.MyAvatar.Editor.Tests
             CollectionAssert.AreEqual(packed, File.ReadAllBytes(texture), "Unity did write over it");
         }
 
+        // An item of files made for each version, whatever they are. Gone from the project after.
+        private string[] Versions(string name, int count, string[] files, Action<int> make)
+        {
+            var packages = new List<string>();
+            for (int i = 0; i < count; i++)
+            {
+                make(i);
+                AssetDatabase.SaveAssets(); AssetDatabase.Refresh();
+                packages.Add(Path.Combine(temp, name + i + ".unitypackage"));
+                TestPackages.Export(files, packages.Last());
+            }
+            foreach (string file in files) AssetDatabase.DeleteAsset(file);
+            return packages.ToArray();
+        }
+
         // Changed in Unity's Inspector and not saved: the file on disk is still the item's.
         [UnityTest] public IEnumerator AnEditThatIsNotSavedYetIsAskedAbout()
         {
-            var (packages, prefab, _) = Item("Cuff", Red, Green);
+            string item = folder + "/Cuff.prefab", prefab = null;
+            var packages = Versions("Cuff", 2, new[] { item }, version =>
+            {
+                var made = GameObject.CreatePrimitive(PrimitiveType.Cube);
+                made.transform.localPosition = Vector3.up * version;
+                PrefabUtility.SaveAsPrefabAsset(made, item); UnityEngine.Object.DestroyImmediate(made);
+                prefab = AssetDatabase.AssetPathToGUID(item);
+            });
             var avatar = Avatar();
             var job = Start(avatar, Asset(packages[0], prefab));
             yield return Until(() => job.Terminal || job.Waiting);
-            string item = AssetDatabase.GUIDToAssetPath(prefab);
             var asset = AssetDatabase.LoadAssetAtPath<GameObject>(item);
             asset.transform.localScale = Vector3.one * 2;
             EditorUtility.SetDirty(asset.transform);
@@ -575,23 +596,70 @@ namespace Orbiters.MyAvatar.Editor.Tests
             GalleryInstaller.Answer(job, true);
             yield return Until(() => job.Terminal || job.Waiting);
             Assert.AreEqual(GalleryJob.Complete, job.stage, job.questionSummary ?? job.error);
-            Assert.AreEqual(Vector3.one, AssetDatabase.LoadAssetAtPath<GameObject>(item).transform.localScale);
+            Assert.AreEqual((Vector3.one, Vector3.up), (AssetDatabase.LoadAssetAtPath<GameObject>(item).transform.localScale, AssetDatabase.LoadAssetAtPath<GameObject>(item).transform.localPosition));
         }
 
-        // Marked as edited, and nothing Unity can save (a picture's texture): asked once, not checked again until it gives up.
-        [UnityTest] public IEnumerator AnEditUnityCannotSaveIsAskedAboutOnce()
+        // Unity marks some files as edited by itself (a trial with N4N0, 2026-12: its shader and custom render textures), before the
+        // check or right before the import: no edit, no question. Nor is there one about a file the package leaves as it is, on an update
+        // or for another avatar: an edit of it that is not saved stays.
+        [UnityTest] public IEnumerator AMarkWithoutAnEditIsNoQuestion([Values(false, true)] bool onAnother)
         {
-            var (packages, prefab, texture) = Item("Lace", Red, Green);
+            string item = folder + "/Wand.prefab", shader = folder + "/Wand.shader", pictures = folder + "/Wand.asset", texture = folder + "/Wand.png", prefab = null;
+            var packages = Versions("Wand", 2, new[] { item, shader, pictures, texture }, version =>
+            {
+                File.WriteAllText(shader, "Shader \"Hidden/Test/Wand\" { SubShader { Pass { } } } // " + version);
+                Paint(texture, version == 0 ? Red : Green);
+                if (version == 0)
+                {
+                    var made = GameObject.CreatePrimitive(PrimitiveType.Cube);
+                    PrefabUtility.SaveAsPrefabAsset(made, item); UnityEngine.Object.DestroyImmediate(made);
+                    prefab = AssetDatabase.AssetPathToGUID(item);
+                    AssetDatabase.CreateAsset(new CustomRenderTexture(16, 16), pictures);
+                }
+                var picture = AssetDatabase.LoadAssetAtPath<CustomRenderTexture>(pictures);
+                picture.updatePeriod = version; EditorUtility.SetDirty(picture);
+            });
+            void Mark() { foreach (string path in new[] { shader, pictures, texture }) EditorUtility.SetDirty(AssetDatabase.LoadMainAssetAtPath(path)); }
+            void Now(GalleryJob changed) { if (changed.importing) Mark(); }
+            MyAvatar first = Avatar(), second = Avatar("Second");
+            var job = Start(first, Asset(packages[0], prefab));
+            yield return Until(() => job.Terminal || job.Waiting);
+            Assert.AreEqual(GalleryJob.Complete, job.stage, job.error);
+
+            Mark();
+            var edited = AssetDatabase.LoadAssetAtPath<GameObject>(item).transform;
+            edited.localScale = Vector3.one * 2; EditorUtility.SetDirty(edited);
+            GalleryJournal.Changed += Now;
+            try
+            {
+                job = onAnother ? Start(second, Asset(packages[0], prefab))
+                    : GalleryInstaller.Update(first, Asset(packages[1], prefab, "1.0.1"), GalleryInstaller.Installed(first).Single().receipt);
+                yield return Until(() => job.Terminal || job.Waiting);
+            }
+            finally { GalleryJournal.Changed -= Now; }
+            Assert.AreEqual(GalleryJob.Complete, job.stage, job.questionLines.FirstOrDefault() ?? job.error);
+            Assert.AreEqual(0, job.again, "checked once");
+            Assert.AreEqual(onAnother ? 0f : 1f, AssetDatabase.LoadAssetAtPath<CustomRenderTexture>(pictures).updatePeriod);
+            Assert.AreEqual(Vector3.one * 2, AssetDatabase.LoadAssetAtPath<GameObject>(item).transform.localScale);
+        }
+
+        // The person keeps the item's texture elsewhere, perhaps with a file of their own at its old place: updated where it is.
+        [UnityTest] public IEnumerator AMovedFileIsUpdatedWhereItIs([Values(false, true)] bool ownFileThere)
+        {
+            var (packages, prefab, texture) = Item("Kite", Red, Green);
             var avatar = Avatar();
             var job = Start(avatar, Asset(packages[0], prefab));
             yield return Until(() => job.Terminal || job.Waiting);
-            EditorUtility.SetDirty(AssetDatabase.LoadAssetAtPath<Texture2D>(texture));
+            string moved = folder + "/Moved.png";
+            Assert.AreEqual("", AssetDatabase.MoveAsset(texture, moved));
+            byte[] own = null;
+            if (ownFileThere) { Paint(texture, Blue); own = File.ReadAllBytes(texture); }
             job = GalleryInstaller.Update(avatar, Asset(packages[1], prefab, "1.0.1"), GalleryInstaller.Installed(avatar).Single().receipt);
             yield return Until(() => job.Terminal || job.Waiting);
-            CollectionAssert.AreEqual(new[] { texture }, job.questionLines, job.stage + " " + job.error);
-            GalleryInstaller.Answer(job, true);
-            yield return Until(() => job.Terminal || job.Waiting);
-            Assert.AreEqual(GalleryJob.Complete, job.stage, job.questionSummary ?? job.error);
+            Assert.AreEqual(GalleryJob.Complete, job.stage, job.questionLines.FirstOrDefault() ?? job.error);
+            Assert.AreEqual(UnityPackageFiles.AssetHashes(packages[1])[AssetDatabase.AssetPathToGUID(moved)], UnityPackageFiles.FileHash(moved));
+            Assert.AreEqual(ownFileThere, File.Exists(texture));
+            if (ownFileThere) CollectionAssert.AreEqual(own, File.ReadAllBytes(texture));
         }
 
         // Something writes it again and again: the end says which file.
@@ -740,15 +808,16 @@ namespace Orbiters.MyAvatar.Editor.Tests
             yield return Until(() => job.Terminal || job.Waiting);
             CollectionAssert.AreEqual(new[] { texture }, job.questionLines, job.stage + " " + job.error);
             // One yes settles it. (Read-only stays so.)
-            File.SetAttributes(texture, File.GetAttributes(texture) | FileAttributes.ReadOnly);
+            string[] both = { texture, texture + ".meta" };
+            foreach (string path in both) File.SetAttributes(path, File.GetAttributes(path) | FileAttributes.ReadOnly);
             try
             {
                 GalleryInstaller.Answer(job, true);
                 yield return Until(() => job.Terminal || job.Waiting);
                 Assert.AreEqual(GalleryJob.Complete, job.stage, job.questionSummary ?? job.error);
-                Assert.IsTrue(new FileInfo(texture).IsReadOnly);
+                foreach (string path in both) Assert.IsTrue(new FileInfo(path).IsReadOnly, path);
             }
-            finally { File.SetAttributes(texture, File.GetAttributes(texture) & ~FileAttributes.ReadOnly); }
+            finally { foreach (string path in both) File.SetAttributes(path, File.GetAttributes(path) & ~FileAttributes.ReadOnly); }
             // From here on the record is one to go by.
             job = GalleryInstaller.Update(avatar, Asset(packages[2], prefab, "1.0.2"), GalleryInstaller.Installed(avatar).Single().receipt);
             yield return Until(() => job.Terminal || job.Waiting);
