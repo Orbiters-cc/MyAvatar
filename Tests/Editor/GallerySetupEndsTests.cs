@@ -205,6 +205,7 @@ namespace Orbiters.MyAvatar.Editor.Tests
             yield return Until(() => job.Terminal || job.Waiting);
             Assert.AreEqual(GalleryJob.Complete, job.stage, job.error);
             Assert.IsTrue(asking.Terminal, "nothing is left to answer");
+            Assert.AreSame(job, GalleryJournal.For(job.avatar, 9401), "the card says it is on");
             Assert.AreEqual(("done", "Gem 1.0.0", "1.0.0"), requests.Status(request));
 
             GalleryInstaller.Remove(avatar, job.id);
@@ -278,6 +279,164 @@ namespace Orbiters.MyAvatar.Editor.Tests
             yield return Until(() => job.Terminal || job.Waiting);
             Assert.AreEqual("conflicts", job.waiting, "the texture the person painted");
             Assert.AreEqual(1, job.questionLines.Count);
+        }
+
+        // What is not this item's own, as it brought it, is asked about: another item's file (or the same number's on the other
+        // server), the project's own of the same content with other settings, and what an import that stopped never replaced.
+        [UnityTest] public IEnumerator AFileThatIsNotTheItemsOwnIsAskedAbout()
+        {
+            var (packages, prefab, texture) = Item("Bag", Red, Green);
+            var avatar = Avatar();
+            GalleryJob job = null;
+            IEnumerator Asks(GalleryAsset asset, string why)
+            {
+                job = Start(avatar, asset);
+                yield return Until(() => job.Terminal || job.Waiting);
+                Assert.AreEqual("conflicts", job.waiting, why + ": " + job.stage + " " + job.error);
+            }
+            bool Recorded() => GalleryLedger.Entries.Any(e => e.installId == job.id && e.files.Concat(e.replaced).Any(f => f.path == texture));
+            // The project's own, never installed: the package's content, with a setting of the person's.
+            Paint(texture, Red);
+            File.WriteAllText(texture + ".meta", MetaOf(packages[0], texture));
+            AssetDatabase.Refresh();
+            var importer = (TextureImporter)AssetImporter.GetAtPath(texture);
+            importer.streamingMipmaps = true; importer.SaveAndReimport();
+            yield return Asks(Asset(packages[0], prefab), "its settings");
+
+            // Stopped before Unity replaced anything: neither those settings nor a painting become the item's own.
+            GalleryInstaller.RecordFiles(job, onAvatar: false);
+            Assert.IsFalse(Recorded(), "its settings are the person's");
+            GalleryInstaller.Answer(job, false);
+            yield return Asks(Asset(packages[0], prefab), "its settings, after an import that stopped");
+            GalleryInstaller.Answer(job, false);
+            Paint(texture, Blue);
+            yield return Asks(Asset(packages[0], prefab), "a painting");
+            GalleryInstaller.RecordFiles(job, onAvatar: false);
+            Assert.IsFalse(Recorded(), "it is the person's still");
+            GalleryInstaller.Answer(job, false);
+            yield return Asks(Asset(packages[0], prefab), "a painting, after an import that stopped");
+            GalleryInstaller.Answer(job, true);
+            yield return Until(() => job.Terminal);
+            Assert.AreEqual(GalleryJob.Complete, job.stage, job.error);
+
+            var other = Asset(packages[1], prefab);
+            other.id = 9402;
+            yield return Asks(other, "another item's");
+            GalleryInstaller.Answer(job, false);
+            GalleryInstaller.Remove(avatar, GalleryInstaller.Installed(avatar).Single().receipt.installId);
+            GalleryInstaller.Context = () => "http://127.0.0.1:4100/|11";
+            yield return Asks(Asset(packages[1], prefab), "the other server's under the same number");
+        }
+
+        // Started again while one is under way: gone on with only when it is the same, else it makes room; never the one being
+        // cancelled, nor another server's.
+        [UnityTest] public IEnumerator AnotherVersionIsNotTakenForTheOneUnderWay()
+        {
+            var (packages, prefab, _) = Item("Ring", Red, Green);
+            var avatar = Avatar();
+            GalleryJob Downloading(string version)
+            {
+                var asset = Asset(packages[0], prefab, version);
+                GalleryInstaller.Download = async (_, __, ___, cancellation) => { await Task.Delay(-1, cancellation); return null; };
+                return Start(avatar, asset);
+            }
+            var older = Downloading("1.0.0");
+            older.request = "request-1";
+            var newer = Downloading("1.0.1");
+            Assert.AreNotSame(older, newer);
+            Assert.AreEqual(("1.0.1", "request-1"), (newer.version, newer.request), "the request goes on with it");
+            yield return Until(() => older.Terminal);
+            Assert.AreEqual(GalleryJob.Cancelled, older.stage);
+            Assert.AreSame(newer, GalleryJournal.For(newer.avatar, 9401), "the card shows the one under way");
+
+            GalleryInstaller.Context = () => "http://127.0.0.1:4100/|11";
+            var elsewhere = Downloading("1.0.1");
+            Assert.AreNotSame(newer, elsewhere, "another item, on the other server");
+            Assert.IsFalse(newer.cancelRequested);
+            GalleryInstaller.Cancel(elsewhere);
+            GalleryInstaller.Context = () => "https://api.orbiters.cc/|11";
+
+            GalleryInstaller.Cancel(newer);
+            var last = Start(avatar, Asset(packages[1], prefab, "1.0.1"));
+            Assert.AreNotSame(newer, last);
+            yield return Until(() => GalleryJournal.All.All(j => j.Terminal || j.Waiting));
+            Assert.AreEqual(GalleryJob.Complete, last.stage, last.questionSummary ?? last.error);
+            Assert.AreEqual(1, GalleryInstaller.Installed(avatar).Count);
+        }
+
+        // Its question left open, the item put on by hand, and the question answered days later: no second copy, and the request
+        // is done. Asked for beside one put on by hand, it is added.
+        [UnityTest] public IEnumerator AQuestionAnsweredLaterAddsNoSecondCopy()
+        {
+            var (packages, prefab, texture) = Item("Star", Red);
+            var asset = Asset(packages[0], prefab);
+            var job = Start(Avatar("First"), asset);
+            yield return Until(() => job.Terminal || job.Waiting);
+            Assert.AreEqual(GalleryJob.Complete, job.stage, job.error);
+            Paint(texture, Blue);
+            var avatar = Avatar("Second");
+            job = Start(avatar, asset);
+            job.request = "request-" + Guid.NewGuid().ToString("N");
+            yield return Until(() => job.Terminal || job.Waiting);
+            Assert.AreEqual("conflicts", job.waiting, job.error);
+            var requests = new GallerySetupRequests();
+            Assert.AreEqual("running", requests.Status(job.request).state);
+            PrefabUtility.InstantiatePrefab(AssetDatabase.LoadAssetAtPath<GameObject>(AssetDatabase.GUIDToAssetPath(prefab)), avatar.transform);
+            GalleryInstaller.Answer(job, true);
+            Assert.AreEqual(GalleryJob.Cancelled, job.stage, "it is on already");
+            Assert.AreEqual(1, avatar.transform.childCount);
+            Assert.AreEqual(("done", "Gallery Item", ""), requests.Status(job.request));
+
+            job = Start(avatar, asset);
+            yield return Until(() => job.Terminal || job.Waiting);
+            GalleryInstaller.Answer(job, true);
+            yield return Until(() => job.Terminal);
+            Assert.AreEqual(GalleryJob.Complete, job.stage, job.error);
+        }
+
+        // Unity started again since the question: its avatar is another object now, followed all the same.
+        [UnityTest] public IEnumerator AQuestionFromBeforeUnityStartedAgainFollowsItsScene()
+        {
+            var (packages, prefab, texture) = Item("Tie", Red);
+            Paint(texture, Blue);
+            File.WriteAllText(texture + ".meta", MetaOf(packages[0], texture));
+            AssetDatabase.Refresh();
+            var avatar = Avatar();
+            EditorSceneManager.SaveScene(scene);
+            var job = Start(avatar, Asset(packages[0], prefab));
+            yield return Until(() => job.Waiting || job.Terminal);
+            Assert.AreEqual("conflicts", job.waiting, job.error);
+            job.session = "an earlier one"; job.instance = 0;
+            GalleryInstaller.Resume();
+            yield return Until(() => job.session == GalleryInstaller.Session, 10);
+            EditorSceneManager.SaveScene(scene, folder + "/Another.unity");
+            GalleryInstaller.Answer(job, true);
+            yield return Until(() => job.Terminal || job.status.StartsWith("Waiting for "));
+            Assert.AreEqual(GalleryJob.Complete, job.stage, job.error ?? job.status);
+        }
+
+        // An update that failed, of a version since replaced by a newer one or on the other server, is begun anew.
+        [UnityTest] public IEnumerator AFailedUpdateOfAnOlderVersionStartsAnew()
+        {
+            var (packages, prefab, _) = Item("Belt", Red, Green);
+            var avatar = Avatar();
+            var job = Start(avatar, Asset(packages[0], prefab));
+            yield return Until(() => job.Terminal || job.Waiting);
+            Assert.AreEqual(GalleryJob.Complete, job.stage, job.error);
+            foreach (var (version, server) in new[] { ("1.0.1", "https://api.orbiters.cc/|11"), ("1.0.2", "http://127.0.0.1:4100/|11") })
+            {
+                var receipt = GalleryInstaller.Installed(avatar).Single().receipt;
+                GalleryJournal.Save(new GalleryJob
+                {
+                    id = Guid.NewGuid().ToString("N"), avatar = GalleryInstaller.AvatarId(avatar), instance = avatar.GetInstanceID(), session = GalleryInstaller.Session, avatarName = avatar.name,
+                    scenePath = scene.path, assetId = 9401, assetName = "Gallery Item", version = version, updateOf = receipt.installId, stage = GalleryJob.Failed, context = server,
+                });
+                string offered = version == "1.0.1" ? "1.0.2" : "1.0.3";
+                job = GalleryUpdates.Start(avatar, Asset(packages[1], prefab, offered), receipt);
+                Assert.AreEqual(offered, job?.version);
+                yield return Until(() => job.Terminal || job.Waiting);
+                Assert.AreEqual(GalleryJob.Complete, job.stage, job.questionSummary ?? job.error);
+            }
         }
 
         // The .meta a package has for a file: the project's file gets its GUID.

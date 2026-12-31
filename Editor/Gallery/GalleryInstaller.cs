@@ -112,20 +112,61 @@ namespace Orbiters.MyAvatar.Editor.Gallery
             if (job != null && job.Waiting) Finish(job, GalleryJob.Cancelled, $"{job.assetName} is on {job.avatarName} already.");
         }
 
+        /// <summary>
+        /// The version of the job's item that is on the avatar another way: another installation's, or "" put there by hand from the
+        /// same prefabs (its package imported, its prefab dragged in; not when it was before the job started). Null when it is not.
+        /// </summary>
+        internal static string Otherwise(GalleryJob job, MyAvatar avatar)
+        {
+            if (!avatar || job.assetId <= 0) return null;
+            var receipt = Installed(avatar).Select(i => i.receipt).FirstOrDefault(r => r.assetId == job.assetId && r.installId != job.id && r.installId != job.updateOf);
+            if (receipt != null) return receipt.version ?? "";
+            return job.updateOf == null && !job.beside && ByHand(avatar, job.manifest?.Setup(job.setupKey)) ? "" : null;
+        }
+
+        private static bool ByHand(MyAvatar avatar, GallerySetup setup)
+        {
+            var prefabs = (setup?.prefabs ?? new List<GallerySetupPrefab>()).Select(p => p.guid).Where(g => !string.IsNullOrEmpty(g)).ToList();
+            if (prefabs.Count == 0) return false;
+            // (What an installation placed has its receipt.)
+            bool Placed(GameObject o) => o.GetComponentInParent<Toolkit.VRChat.OrbitersAttachment>(true) is var a && a && a.gallery != null && a.gallery.Installed;
+            var there = new HashSet<string>(avatar.GetComponentsInChildren<Transform>(true).Select(t => t.gameObject).Where(o => PrefabUtility.IsAnyPrefabInstanceRoot(o) && !Placed(o))
+                .Select(o => AssetDatabase.AssetPathToGUID(PrefabUtility.GetPrefabAssetPathOfNearestInstanceRoot(o))), StringComparer.OrdinalIgnoreCase);
+            foreach (var attachment in Toolkit.Editor.VRChat.Attachments.AttachmentInstaller.Installed(avatar.transform))
+                if (attachment && (attachment.gallery == null || !attachment.gallery.Installed) && !string.IsNullOrEmpty(attachment.source)) there.Add(attachment.source);
+            return prefabs.All(there.Contains);
+        }
+
+        /// <summary>
+        /// Ends a new installation that goes on after a wait (answered, signed in, its scene opened again) when the avatar got the item
+        /// another way meanwhile, perhaps days ago: never a second copy of it. True when it did.
+        /// </summary>
+        private static bool EndIfOnAlready(GalleryJob job)
+        {
+            if (job.Terminal || job.updateOf != null || job.placed.Count > 0 || Otherwise(job, FindAvatar(job)) == null) return false;
+            Finish(job, GalleryJob.Cancelled, $"{job.assetName} is on {job.avatarName} already.");
+            return true;
+        }
+
+        /// <summary>Whether the job belongs to the server of <paramref name="context"/> (asset ids are their server's).</summary>
+        private static bool OnServer(GalleryJob job, string context) => Parts(job.context).server == Parts(context).server;
+
         /// <summary>Starts installing a package of a gallery asset on the avatar (or updating an installation).</summary>
         internal static GalleryJob Start(MyAvatar avatar, GalleryAsset asset, GalleryRelease release, GalleryVariant variant, string setupKey, string updateOf = null)
         {
             var setup = variant.manifest?.Setup(setupKey);
             // Under way on this avatar already (Orbiters - N4N0 asked for it and the person pressed Add as well): one
-            // installation, one question. One that waits with another version or setup makes room for this one.
+            // installation, one question. One of another version or setup makes room for this one, as one being cancelled does;
+            // only when it is on the avatar already and about to end is it let end.
             string request = null;
-            var running = GalleryJournal.All.FirstOrDefault(j => !j.Terminal && asset.id > 0 && j.assetId == asset.id && FindAvatar(j) == avatar);
+            var running = GalleryJournal.All.FirstOrDefault(j => !j.Terminal && !j.cancelRequested && asset.id > 0 && j.assetId == asset.id && OnServer(j, Context()) && FindAvatar(j) == avatar);
             if (running != null)
             {
                 bool same = running.releaseId == release.id && running.variantId == variant.id && running.setupKey == setup?.key && running.updateOf == updateOf;
-                if (same || !running.Waiting) { _ = RunAsync(running); return running; }
-                request = running.request;
-                Finish(running, GalleryJob.Cancelled, CancelledText(running));
+                if (same || running.placed.Count > 0) { _ = RunAsync(running); return running; }
+                // The request is for this version or a newer one.
+                if (GalleryUI.CompareVersions(release.version, running.version) >= 0) { request = running.request; running.request = null; }
+                Cancel(running);
             }
             var job = new GalleryJob
             {
@@ -138,6 +179,7 @@ namespace Orbiters.MyAvatar.Editor.Gallery
                 manifest = variant.manifest ?? new GalleryManifest(), setupKey = setup?.key, setupLabel = setup?.label, updateOf = updateOf,
                 createdAt = DateTime.UtcNow.Ticks, status = "Starting…", context = Context(),
             };
+            job.beside = updateOf == null && ByHand(avatar, setup);
             // A new install of the same asset replaces an old failed or cancelled one on this avatar.
             foreach (var old in GalleryJournal.All.Where(j => j.avatar == job.avatar && j.assetId == asset.id && j.Terminal).ToList()) GalleryJournal.Remove(old);
             GalleryJournal.Save(job);
@@ -183,6 +225,7 @@ namespace Orbiters.MyAvatar.Editor.Gallery
         {
             if (job == null || !job.Waiting) return;
             if (!accept) { Finish(job, GalleryJob.Cancelled, CancelledText(job)); return; }
+            if (EndIfOnAlready(job)) return;
             if (job.waiting == PackagesQuestion) { ApprovePackages(job); return; }
             // Answered by signing in (SignedInNow), never by a click alone.
             if (job.waiting == SignInQuestion) { if (SignedIn()) Continue(job); return; }
@@ -352,6 +395,7 @@ namespace Orbiters.MyAvatar.Editor.Gallery
 
         private static void Continue(GalleryJob job)
         {
+            if (EndIfOnAlready(job)) return;
             job.waiting = null; job.questionLines.Clear(); job.questionSummary = null;
             job.status = "Signed in. Going on…";
             GalleryJournal.Save(job);
@@ -581,7 +625,7 @@ namespace Orbiters.MyAvatar.Editor.Gallery
         /// </summary>
         internal static void ApprovePackages(GalleryJob job)
         {
-            if (job?.packages == null || job.waiting != PackagesQuestion) return;
+            if (job?.packages == null || job.waiting != PackagesQuestion || EndIfOnAlready(job)) return;
             var plan = job.packages;
             // Shown at once, before the plan is read again.
             if (plan.state == GalleryPackagePlan.Blocked) job.status = "Checking the packages again…";
@@ -707,7 +751,10 @@ namespace Orbiters.MyAvatar.Editor.Gallery
         internal static void Resume()
         {
             if (EditorApplication.isCompiling || EditorApplication.isUpdating || EditorApplication.isPlayingOrWillChangePlaymode) { EditorApplication.delayCall += Resume; return; }
-            foreach (var job in GalleryJournal.All.Where(j => !j.Terminal && !j.Waiting).ToList()) _ = RunAsync(job);
+            // Those that wait too: in this run of the editor their avatars are other objects.
+            FollowSaved();
+            foreach (var job in GalleryJournal.All.Where(j => !j.Terminal && !j.Waiting).ToList())
+                if (Running.Contains(job.id) || !EndIfOnAlready(job)) _ = RunAsync(job);
             SignedInNow();
         }
     }

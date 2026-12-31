@@ -418,7 +418,12 @@ namespace Orbiters.MyAvatar.Editor.Gallery
             if (!job.Waiting) return;
             GallerySheet sheet = null;
             sheet = GallerySheet.Open(sheets, card, 420f);
-            GallerySheets.Question(sheet.Content, job, accept => { sheet.Close(); GalleryInstaller.Answer(job, accept); }, () => sheet.Close());
+            GallerySheets.Question(sheet.Content, job, accept =>
+            {
+                sheet.Close();
+                try { GalleryInstaller.Answer(job, accept); }
+                catch (System.IO.IOException ex) { ShowMessage(ex.Message + " Answer it again in a moment."); }
+            }, () => sheet.Close());
         }
 
         private void OpenBuy(GalleryCard card)

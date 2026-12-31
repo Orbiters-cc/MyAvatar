@@ -78,8 +78,14 @@ namespace Orbiters.MyAvatar.Editor.Gallery
             if (job != null && !job.Terminal) return job;
             if (job != null && job.stage == GalleryJob.Failed)
             {
-                GalleryInstaller.Retry(job);
-                return job;
+                bool older = job.placed.Count == 0 && GalleryUI.Newer(offered, installed) is string latest && latest != job.version && !GalleryInstaller.Busy(avatar);
+                if (!GalleryInstaller.StartsOver(job) && !older)
+                {
+                    GalleryInstaller.Retry(job);
+                    return job;
+                }
+                // Another server's, or an older version than is offered now: begun anew.
+                GalleryInstaller.Dismiss(job);
             }
             if (GalleryUI.Newer(offered, installed) == null || GalleryInstaller.Busy(avatar)) return null;
             return GalleryInstaller.Update(avatar, offered, installed);

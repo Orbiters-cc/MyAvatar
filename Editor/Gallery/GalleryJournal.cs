@@ -48,11 +48,15 @@ namespace Orbiters.MyAvatar.Editor.Gallery
         public bool importing, installingDependencies, cancelRequested;
         /// <summary>Unity's import of the package finished (<see cref="importGuids"/> only says what it would import).</summary>
         public bool imported;
+        /// <summary>The imported files' settings are the package's, not perhaps still those of a file the project had before.</summary>
+        public bool settled;
+        /// <summary>The item was on the avatar already, put there by hand, when this was started: a second copy was asked for.</summary>
+        public bool beside;
         public string packagePath, importPath;
         public List<string> importGuids = new List<string>();
         public List<GalleryFile> preexisting = new List<GalleryFile>();
         /// <summary>
-        /// The content each imported file has in the package (folders have none): a resumed or finished import is only
+        /// The content and settings each imported file has in the package (folders have none): a resumed or finished import is only
         /// taken as done once the project's files are these.
         /// </summary>
         public List<GalleryFile> expected = new List<GalleryFile>();
@@ -119,7 +123,8 @@ namespace Orbiters.MyAvatar.Editor.Gallery
         }
 
         internal static GalleryJob For(string avatarId, int assetId) =>
-            Load().Where(j => j.avatar == avatarId && j.assetId == assetId).OrderByDescending(j => j.updatedAt).FirstOrDefault();
+            // (One under way before one that ended: cancelled for it, that one may end after it began.)
+            Load().Where(j => j.avatar == avatarId && j.assetId == assetId).OrderBy(j => j.Terminal).ThenByDescending(j => j.updatedAt).FirstOrDefault();
 
         internal static void Notify(GalleryJob job) => Changed?.Invoke(job);
 
@@ -138,6 +143,8 @@ namespace Orbiters.MyAvatar.Editor.Gallery
         internal sealed class Entry
         {
             public string installId, avatar, avatarName, assetName, version;
+            /// <summary>The gallery's server (asset ids are its own); null from earlier versions.</summary>
+            public string server;
             public int assetId, releaseId, variantId;
             public long installedAt, removedAt;
             public List<GalleryFile> files = new List<GalleryFile>();

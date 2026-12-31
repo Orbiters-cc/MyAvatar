@@ -70,6 +70,8 @@ namespace Orbiters.MyAvatar.Editor.Gallery
                 }
                 var variant = asset.fit.variants[0];
                 var job = GalleryInstaller.Start(avatar, asset, release, variant, variant.manifest?.defaultSetup);
+                if (GalleryUI.CompareVersions(job.version, release.version) < 0)
+                    throw new InvalidOperationException($"{avatar.name} is busy with another installation: ask Orbiters - N4N0 again once it ends.");
                 Begun(token, job);
                 // Its questions, if any, are asked on the avatar's My Avatar Inspector.
                 Selection.activeGameObject = avatar.gameObject;
@@ -87,7 +89,7 @@ namespace Orbiters.MyAvatar.Editor.Gallery
             GalleryJournal.Save(job);
         }
 
-        // The version of the item on the request's avatar, once it is the one asked for or newer.
+        // The version of the item on the request's avatar, once it is the one asked for or newer ("" when it was put there by hand).
         private static string On(string token, GalleryJob job)
         {
             var wanted = SessionState.GetString(Pending + token + Wanted, "").Split('|');
@@ -95,7 +97,8 @@ namespace Orbiters.MyAvatar.Editor.Gallery
             if (!avatar) return null;
             int assetId = job?.assetId ?? int.Parse(wanted[1]);
             string version = job?.version ?? wanted[2];
-            return GalleryInstaller.Installed(avatar).Where(i => i.receipt.assetId == assetId).Select(i => i.receipt.version).FirstOrDefault(v => GalleryUI.CompareVersions(v, version) >= 0);
+            return GalleryInstaller.Installed(avatar).Where(i => i.receipt.assetId == assetId).Select(i => i.receipt.version).FirstOrDefault(v => GalleryUI.CompareVersions(v, version) >= 0) ??
+                   (job != null && GalleryInstaller.Otherwise(job, avatar) == "" ? "" : null);
         }
 
         public (string state, string message, string version) Status(string token)
@@ -118,7 +121,7 @@ namespace Orbiters.MyAvatar.Editor.Gallery
             {
                 string name = job?.assetName;
                 GalleryInstaller.Drop(job);
-                return ("done", name == null ? null : name + " " + on, on);
+                return ("done", name == null ? null : (name + " " + on).Trim(), on);
             }
             if (job != null && job.Waiting) GalleryInstaller.EndIfGone(job);
             if (job == null) return ("failed", "My Avatar lost track of the installation: ask Orbiters - N4N0 again.", null);

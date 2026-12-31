@@ -187,7 +187,12 @@ namespace Orbiters.MyAvatar.Editor.Gallery
                 if (job != null && (job.Waiting || GalleryPackagesDialog.Shows(job)))
                 {
                     var question = GalleryUI.Box("creator-report", card);
-                    GallerySheets.Question(question, job, accept => { GalleryInstaller.Answer(job, accept); Build(); }, () => schedule.Execute(Build));
+                    GallerySheets.Question(question, job, accept =>
+                    {
+                        try { GalleryInstaller.Answer(job, accept); }
+                        catch (System.IO.IOException ex) { Message(ex.Message + " Answer it again in a moment.", true); }
+                        Build();
+                    }, () => schedule.Execute(Build));
                 }
                 else if (job != null) GalleryUI.Text("Test: " + job.status, "creator-report__line" + (job.stage == GalleryJob.Failed ? " creator-report__line--error" : ""), card);
             }
