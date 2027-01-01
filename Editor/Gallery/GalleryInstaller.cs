@@ -115,18 +115,33 @@ namespace Orbiters.MyAvatar.Editor.Gallery
         }
 
         /// <summary>
+        /// Ends what is under way for the item on the avatar and has nothing left to do, as the item is there by hand since: never one
+        /// that was to put a second copy beside it, nor an update whose older copy is still there.
+        /// </summary>
+        internal static void DropOthers(MyAvatar avatar, int assetId)
+        {
+            foreach (var job in GalleryJournal.All.Where(j => !j.Terminal && !j.cancelRequested && j.assetId == assetId && j.placed.Count == 0 && OnServer(j, Context()) &&
+                         FindAvatar(j) == avatar && Otherwise(j, avatar) != null).ToList())
+            {
+                if (job.Waiting) Drop(job); else Cancel(job);
+            }
+        }
+
+        /// <summary>
         /// The version of the job's item that is on the avatar another way: another installation's, or "" put there by hand from the
-        /// same prefabs (its package imported, its prefab dragged in; not when it was before the job started). Null when it is not.
+        /// same prefabs (its package imported, its prefab dragged in; not when it was before the job started). Null when it is not, and
+        /// for an update while the copy it is to replace is still there.
         /// </summary>
         internal static string Otherwise(GalleryJob job, MyAvatar avatar)
         {
-            if (!avatar || job.assetId <= 0) return null;
+            if (!avatar || job.assetId <= 0 || !string.IsNullOrEmpty(job.updateOf) && Of(avatar, job.updateOf).Count > 0) return null;
             var receipt = Installed(avatar).Select(i => i.receipt).FirstOrDefault(r => r.assetId == job.assetId && r.installId != job.id && r.installId != job.updateOf);
             if (receipt != null) return receipt.version ?? "";
-            return job.updateOf == null && !job.beside && ByHand(avatar, job.manifest?.Setup(job.setupKey)) ? "" : null;
+            return !job.beside && ByHand(avatar, job.manifest?.Setup(job.setupKey)) ? "" : null;
         }
 
-        private static bool ByHand(MyAvatar avatar, GallerySetup setup)
+        /// <summary>Whether all prefabs of <paramref name="setup"/> are on the avatar without an installation having placed them.</summary>
+        internal static bool ByHand(MyAvatar avatar, GallerySetup setup)
         {
             var prefabs = (setup?.prefabs ?? new List<GallerySetupPrefab>()).Select(p => p.guid).Where(g => !string.IsNullOrEmpty(g)).ToList();
             if (prefabs.Count == 0) return false;
@@ -140,12 +155,12 @@ namespace Orbiters.MyAvatar.Editor.Gallery
         }
 
         /// <summary>
-        /// Ends a new installation that goes on after a wait (answered, signed in, its scene opened again) when the avatar got the item
-        /// another way meanwhile, perhaps days ago: never a second copy of it. True when it did.
+        /// Ends an installation that goes on after a wait (answered, signed in, its scene opened again) when the avatar got the item
+        /// another way meanwhile, perhaps days ago: never a second copy of it. An update too, once the older copy is gone. True when it did.
         /// </summary>
         private static bool EndIfOnAlready(GalleryJob job)
         {
-            if (job.Terminal || job.updateOf != null || job.placed.Count > 0 || Otherwise(job, FindAvatar(job)) == null) return false;
+            if (job.Terminal || job.placed.Count > 0 || Otherwise(job, FindAvatar(job)) == null) return false;
             Finish(job, GalleryJob.Cancelled, $"{job.assetName} is on {job.avatarName} already.");
             return true;
         }

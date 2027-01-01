@@ -29,6 +29,7 @@ namespace Orbiters.MyAvatar.Editor.Tests
         private Func<GalleryJob, string, OrbitersTransfer.Progress, CancellationToken, Task<OrbitersTransfer.Result>> download;
         private Func<string> context;
         private Func<bool> signedIn;
+        private Func<int, Task<GalleryAsset>> detail;
 
         [SetUp] public void SetUp()
         {
@@ -38,7 +39,7 @@ namespace Orbiters.MyAvatar.Editor.Tests
             Directory.CreateDirectory(temp);
             LibraryStore.Override = Path.Combine(temp, "Library");
             GalleryJournal.ResetForTests();
-            download = GalleryInstaller.Download; context = GalleryInstaller.Context; signedIn = GalleryInstaller.SignedIn;
+            download = GalleryInstaller.Download; context = GalleryInstaller.Context; signedIn = GalleryInstaller.SignedIn; detail = GallerySetupRequests.Detail;
             GalleryInstaller.Context = () => "https://api.orbiters.cc/|11";
             GalleryInstaller.SignedIn = () => true;
             // From an empty file: Unity adds no new scene beside one that was never saved.
@@ -50,8 +51,8 @@ namespace Orbiters.MyAvatar.Editor.Tests
 
         [TearDown] public void TearDown()
         {
-            GalleryInstaller.Download = download; GalleryInstaller.Context = context; GalleryInstaller.SignedIn = signedIn;
-            foreach (string token in tokens) SessionState.EraseString(Pending + token);
+            GalleryInstaller.Download = download; GalleryInstaller.Context = context; GalleryInstaller.SignedIn = signedIn; GallerySetupRequests.Detail = detail;
+            foreach (string token in tokens) { SessionState.EraseString(Pending + token); SessionState.EraseString(Pending + token + ".wanted"); }
             tokens.Clear();
             if (scene.isLoaded) EditorSceneManager.CloseScene(scene, true);
             if (AssetDatabase.IsValidFolder(folder)) AssetDatabase.DeleteAsset(folder);
@@ -920,6 +921,84 @@ namespace Orbiters.MyAvatar.Editor.Tests
             GalleryInstaller.Answer(job, true);
             yield return Until(() => job.Terminal);
             Assert.AreEqual(GalleryJob.Complete, job.stage, job.error);
+        }
+
+        // The copies of an item of one mesh on the avatar, whoever put them there.
+        private static int Copies(MyAvatar avatar) => avatar.GetComponentsInChildren<MeshRenderer>(true).Length;
+
+        private static void DragIn(string prefab, MyAvatar avatar) =>
+            PrefabUtility.InstantiatePrefab(AssetDatabase.LoadAssetAtPath<GameObject>(AssetDatabase.GUIDToAssetPath(prefab)), avatar.transform);
+
+        // An update asks about a painted texture. Meanwhile the person deletes the old copy and drags the new one in, then answers, or Orbiters -
+        // N4N0 looks or asks again: one copy. With the old one still there it is updated, and with none there the new one is added.
+        [UnityTest] public IEnumerator AnUpdateAnsweredLaterAddsNoSecondCopy([Values("answered", "looked at", "asked again", "the old one kept", "none by hand")] string how)
+        {
+            var (packages, prefab, texture) = Item("Crown", Red, Green);
+            var avatar = Avatar();
+            var job = Start(avatar, Asset(packages[0], prefab));
+            yield return Until(() => job.Terminal || job.Waiting);
+            Assert.AreEqual(GalleryJob.Complete, job.stage, job.error);
+            Paint(texture, Blue);
+            var painting = File.ReadAllBytes(texture);
+            var offered = Asset(packages[1], prefab, "1.0.1");
+            job = GalleryInstaller.Update(avatar, offered, GalleryInstaller.Installed(avatar).Single().receipt);
+            tokens.Add(job.request = "request-" + Guid.NewGuid().ToString("N"));
+            yield return Until(() => job.Terminal || job.Waiting);
+            Assert.AreEqual("conflicts", job.waiting, job.error);
+            bool kept = how == "the old one kept", none = how == "none by hand";
+            if (!kept) foreach (var old in GalleryInstaller.Installed(avatar).Single().attachments) UnityEngine.Object.DestroyImmediate(old.gameObject);
+            if (!none) DragIn(prefab, avatar);
+            Assert.AreEqual(kept ? 2 : none ? 0 : 1, Copies(avatar));
+            var requests = new GallerySetupRequests();
+            if (how == "looked at") Assert.AreEqual(("done", "Gallery Item", ""), requests.Status(job.request));
+            else if (how == "asked again")
+            {
+                GallerySetupRequests.Detail = _ => Task.FromResult(offered);
+                string token = requests.Start(avatar.gameObject, 9401, null); tokens.Add(token);
+                yield return Until(() => requests.Status(token).state != "running");
+                Assert.AreEqual(("done", "Gallery Item", ""), requests.Status(token));
+            }
+            else GalleryInstaller.Answer(job, true);
+            yield return Until(() => GalleryJournal.All.All(j => j.Terminal));
+            Assert.AreEqual(kept || none ? GalleryJob.Complete : GalleryJob.Cancelled, job.stage, job.error ?? job.status);
+            Assert.AreEqual(kept ? 2 : 1, Copies(avatar));
+            Assert.AreEqual(kept || none ? 1 : 0, GalleryInstaller.Installed(avatar).Count(i => i.receipt.version == "1.0.1"));
+            if (!kept && !none) CollectionAssert.AreEqual(painting, File.ReadAllBytes(texture), "nothing was imported");
+        }
+
+        // Orbiters - N4N0 asks for an item the avatar has by hand: done. A second copy is the gallery's Add, which still adds it, also
+        // when it is answered after such a request.
+        [UnityTest] public IEnumerator ARequestForAnItemPutOnByHandIsDoneAndASecondCopyIsTheGallerysAdd()
+        {
+            var (packages, prefab, texture) = Item("Cape", Red);
+            var asset = Asset(packages[0], prefab);
+            var job = Start(Avatar("First"), asset);
+            yield return Until(() => job.Terminal || job.Waiting);
+            Assert.AreEqual(GalleryJob.Complete, job.stage, job.error);
+            Paint(texture, Blue);
+            var avatar = Avatar("Second");
+            DragIn(prefab, avatar);
+            GallerySetupRequests.Detail = _ => Task.FromResult(asset);
+            var requests = new GallerySetupRequests();
+            IEnumerator Requested()
+            {
+                string token = requests.Start(avatar.gameObject, 9401, null); tokens.Add(token);
+                yield return Until(() => requests.Status(token).state != "running");
+                Assert.AreEqual(("done", "Gallery Item", ""), requests.Status(token));
+                Assert.AreEqual(1, Copies(avatar));
+            }
+            yield return Requested();
+            Assert.IsTrue(GalleryJournal.All.All(j => j.Terminal), "nothing was begun");
+
+            job = Start(avatar, asset);
+            yield return Until(() => job.Terminal || job.Waiting);
+            Assert.AreEqual("conflicts", job.waiting, job.error);
+            yield return Requested();
+            Assert.AreEqual("conflicts", job.waiting, "the second copy is still to be had");
+            GalleryInstaller.Answer(job, true);
+            yield return Until(() => job.Terminal || job.Waiting);
+            Assert.AreEqual(GalleryJob.Complete, job.stage, job.questionSummary ?? job.error);
+            Assert.AreEqual(2, Copies(avatar));
         }
 
         // Unity started again since the question: its avatar is another object now, followed all the same.

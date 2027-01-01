@@ -15,10 +15,10 @@ namespace Orbiters.MyAvatar.Editor.Gallery
     /// Docs/project-setup.md): a gallery item installed on the avatar exactly as its Install button in the gallery does,
     /// My Avatar added to the avatar first when it has none. An item the avatar carries already is updated in place, as its
     /// Update button does (<see cref="GalleryUpdates.Start"/>: Orbiters - N4N0's Update &amp; upload), never installed twice;
-    /// already at the version asked, there is nothing to do. The job runs in My Avatar's journal, so its questions show on
-    /// the avatar's My Avatar Inspector and it carries on after domain reloads; the request's token leads to the job
-    /// through SessionState until the job exists, then by the job's own record of it, also once the editor restarted. The
-    /// request is done once the avatar has the item, whoever put it there.
+    /// already at the version asked, or put on by hand, there is nothing to do (a second copy is the gallery's own
+    /// Add). The job runs in My Avatar's journal, so its questions show on the avatar's My Avatar Inspector and it carries on
+    /// after domain reloads; the request's token leads to the job through SessionState until the job exists, then by the job's
+    /// own record of it, also once the editor restarted. The request is done once the avatar has the item, whoever put it there.
     /// </summary>
     [InitializeOnLoad]
     internal sealed class GallerySetupRequests : ProjectSetupRequests.IGalleryItems
@@ -28,6 +28,8 @@ namespace Orbiters.MyAvatar.Editor.Gallery
         private const string Done = "done:";
         // What a request asks for: "<avatar's instance>|<asset>|<version>".
         private const string Wanted = ".wanted";
+        /// <summary>Replaced in tests: what the gallery offers of an asset.</summary>
+        internal static Func<int, Task<GalleryAsset>> Detail = assetId => GalleryApi.DetailAsync(assetId, AvatarPlatform.Current, null, CancellationToken.None);
         private static readonly Dictionary<string, Task> Starting = new Dictionary<string, Task>();
 
         static GallerySetupRequests() => ProjectSetupRequests.Gallery = new GallerySetupRequests();
@@ -44,7 +46,7 @@ namespace Orbiters.MyAvatar.Editor.Gallery
         {
             try
             {
-                var asset = await GalleryApi.DetailAsync(assetId, AvatarPlatform.Current, null, CancellationToken.None);
+                var asset = await Detail(assetId);
                 var release = asset?.fit?.release;
                 if (release == null || asset.fit.variants == null || asset.fit.variants.Count == 0 || !asset.fit.Compatible)
                     throw new InvalidOperationException((asset?.name ?? "This item") + " has no version for this avatar on the gallery.");
@@ -69,6 +71,13 @@ namespace Orbiters.MyAvatar.Editor.Gallery
                     return;
                 }
                 var variant = asset.fit.variants[0];
+                if (GalleryInstaller.ByHand(avatar, variant.manifest?.Setup(variant.manifest.defaultSetup)))
+                {
+                    GalleryInstaller.DropOthers(avatar, assetId);
+                    // (No version: put there by hand, it has no receipt that says one.)
+                    SessionState.SetString(Pending + token, Done + asset.name + "|");
+                    return;
+                }
                 var job = GalleryInstaller.Start(avatar, asset, release, variant, variant.manifest?.defaultSetup);
                 if (GalleryUI.CompareVersions(job.version, release.version) < 0)
                     throw new InvalidOperationException($"{avatar.name} is busy with another installation: ask Orbiters - N4N0 again once it ends.");
